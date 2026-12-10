@@ -1,0 +1,407 @@
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import {
+  Bold,
+  Copy,
+  Eraser,
+  Highlighter,
+  ImagePlus,
+  MessageSquarePlus,
+  MousePointer2,
+  PenLine,
+  PenTool,
+  Strikethrough,
+  Trash2,
+  Type,
+  Underline,
+} from 'lucide-react';
+import { setAnnots, newId, type PageItem } from '../lib/model';
+import { moved, type Annot, type TextAnnot } from '../lib/annots';
+import { measureText, resizeContent, turn } from '../lib/geometry';
+import { addDataUrl, addImage } from '../lib/assets';
+import { EditPage, type EditApi, type Placing, type Style, type TextEdit, type Tool } from './EditPage';
+import { SignatureDialog } from './SignatureDialog';
+import { Viewer } from './Viewer';
+
+type Props = {
+  pages: PageItem[];
+  setPages: (pages: PageItem[]) => void;
+  notify: (msg: string, error?: boolean) => void;
+};
+
+const TOOLS: { id: Tool; label: string; key: string; icon: ReactNode }[] = [
+  { id: 'select', label: 'Select', key: 'v', icon: <MousePointer2 size={18} /> },
+  { id: 'text', label: 'Text', key: 't', icon: <Type size={18} /> },
+  { id: 'draw', label: 'Draw', key: 'd', icon: <PenLine size={18} /> },
+  { id: 'highlight', label: 'Highlight', key: 'h', icon: <Highlighter size={18} /> },
+  { id: 'underline', label: 'Underline', key: 'u', icon: <Underline size={18} /> },
+  { id: 'strike', label: 'Strike out', key: 's', icon: <Strikethrough size={18} /> },
+  { id: 'whiteout', label: 'White-out', key: 'w', icon: <Eraser size={18} /> },
+  { id: 'note', label: 'Comment', key: 'n', icon: <MessageSquarePlus size={18} /> },
+];
+
+const HINTS: Record<Tool, string> = {
+  select: 'Click something you added to move, resize or change it.',
+  text: 'Click where the text should go, then type. Click a text box to change it.',
+  draw: 'Draw with your mouse, finger or pen.',
+  highlight: 'Drag across text to highlight it.',
+  underline: 'Drag across text to underline it.',
+  strike: 'Drag across text to strike it out.',
+  whiteout: 'Drag a box to cover something up. Add text on top to correct it.',
+  note: 'Click to pin a comment. It shows as a real comment in other PDF readers.',
+  place: 'Click on a page to place it. Press Esc to cancel.',
+};
+
+const PALETTES = {
+  ink: ['#111111', '#1d4ed8', '#dc2626', '#15803d', '#7c3aed'],
+  highlight: ['#ffd400', '#7ee787', '#ff8fc8', '#7cc4ff', '#ffb347'],
+  whiteout: ['#ffffff', '#f5f5f0', '#000000'],
+  note: ['#ffd400', '#ff8fc8', '#7cc4ff', '#7ee787'],
+};
+const SIZES = [8, 9, 10, 11, 12, 14, 16, 18, 20, 24, 28, 32, 36, 48, 64, 72];
+const WIDTHS = [1, 2, 3, 5, 8];
+
+export function Editor({ pages, setPages, notify }: Props) {
+  const [tool, setTool] = useState<Tool>('text');
+  const [style, setStyle] = useState<Style>({
+    textColor: '#111111',
+    size: 14,
+    font: 'sans',
+    bold: false,
+    inkColor: '#1d4ed8',
+    inkWidth: 2,
+    highlight: '#ffd400',
+    underline: '#dc2626',
+    strike: '#dc2626',
+    whiteout: '#ffffff',
+    note: '#ffd400',
+  });
+  const [selected, setSelected] = useState<{ pageId: string; id: string } | null>(null);
+  const [edit, setEdit] = useState<TextEdit | null>(null);
+  const [placing, setPlacing] = useState<Placing | null>(null);
+  const [signing, setSigning] = useState(false);
+  const imageInput = useRef<HTMLInputElement>(null);
+  const noteBox = useRef<HTMLTextAreaElement>(null);
+
+  // Latest values for callbacks that outlive a render (blur handlers, keys).
+  const pagesRef = useRef(pages);
+  pagesRef.current = pages;
+  const editRef = useRef(edit);
+  editRef.current = edit;
+
+  const selAnnot = useMemo(() => {
+    if (!selected) return null;
+    return pages.find((p) => p.id === selected.pageId)?.annots?.find((a) => a.id === selected.id) ?? null;
+  }, [pages, selected]);
+
+  const update = useCallback(
+    (pageId: string, a: Annot) => setPages(setAnnots(pagesRef.current, pageId, (l) => l.map((x) => (x.id === a.id ? a : x)))),
+    [setPages],
+  );
+  const remove = useCallback(
+    (pageId: string, id: string) => {
+      setPages(setAnnots(pagesRef.current, pageId, (l) => l.filter((x) => x.id !== id)));
+      setSelected(null);
+    },
+    [setPages],
+  );
+
+  const finishEdit = useCallback(() => {
+    const e = editRef.current;
+    if (!e) return;
+    editRef.current = null;
+    setEdit(null);
+    const text = e.annot.text.replace(/\s+$/, '');
+    const a = { ...e.annot, text };
+    if (e.isNew) {
+      if (text) {
+        setPages(setAnnots(pagesRef.current, e.pageId, (l) => [...l, a]));
+        setSelected({ pageId: e.pageId, id: a.id });
+      }
+    } else if (!text) {
+      remove(e.pageId, a.id);
+    } else {
+      const before = pagesRef.current.find((p) => p.id === e.pageId)?.annots?.find((x) => x.id === a.id) as TextAnnot | undefined;
+      if (!before || before.text !== a.text || before.x !== a.x || before.y !== a.y) update(e.pageId, a);
+      setSelected({ pageId: e.pageId, id: a.id });
+    }
+  }, [remove, setPages, update]);
+
+  const api: EditApi = {
+    tool,
+    style,
+    selected,
+    edit,
+    placing,
+    select: (pageId, id) => {
+      if (editRef.current) finishEdit();
+      setSelected(id ? { pageId, id } : null);
+    },
+    add: (pageId, a) => {
+      setPages(setAnnots(pagesRef.current, pageId, (l) => [...l, a]));
+      setSelected({ pageId, id: a.id });
+      if (a.kind === 'note') setTimeout(() => noteBox.current?.focus(), 30);
+    },
+    update,
+    startEdit: (e) => {
+      if (editRef.current && editRef.current.annot.id !== e.annot.id) finishEdit();
+      setSelected(null);
+      setEdit(e);
+    },
+    changeEdit: (a) => setEdit((e) => (e ? { ...e, annot: a } : e)),
+    finishEdit,
+    placed: () => {
+      setPlacing(null);
+      setTool('select');
+    },
+  };
+
+  const chooseTool = (t: Tool) => {
+    finishEdit();
+    setPlacing(null);
+    setTool(t);
+    if (t !== 'select') setSelected(null);
+  };
+
+  async function startPlacing(make: () => Promise<string>, kind: Placing['kind']) {
+    try {
+      const asset = await make();
+      finishEdit();
+      setSelected(null);
+      setPlacing({ asset, kind });
+      setTool('place');
+    } catch (e) {
+      notify((e as Error).message || 'That image could not be used.', true);
+    }
+  }
+
+  /** Applies a style change to the selected item (if any) and remembers it for new ones. */
+  function restyle(patch: Partial<Style>) {
+    setStyle((s) => ({ ...s, ...patch }));
+    const target = edit ? edit.annot : selAnnot;
+    if (!target) return;
+    let next: Annot = target;
+    if (target.kind === 'text') {
+      const t = {
+        ...target,
+        color: patch.textColor ?? target.color,
+        size: patch.size ?? target.size,
+        font: patch.font ?? target.font,
+        bold: patch.bold ?? target.bold,
+      };
+      const m = measureText(t.text, t.size, t.font, t.bold);
+      next = resizeContent(t, m.w, m.h);
+    } else if (target.kind === 'ink') next = { ...target, color: patch.inkColor ?? target.color, width: patch.inkWidth ?? target.width };
+    else if (target.kind === 'highlight' || target.kind === 'underline' || target.kind === 'strike') next = { ...target, color: patch[target.kind] ?? target.color };
+    else if (target.kind === 'whiteout') next = { ...target, color: patch.whiteout ?? target.color };
+    else if (target.kind === 'note') next = { ...target, color: patch.note ?? target.color };
+    if (edit) setEdit({ ...edit, annot: next as TextAnnot });
+    else if (selected) update(selected.pageId, next);
+  }
+
+  // Keyboard: tool letters, Delete, arrows to nudge, Esc.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const typing = (e.target as HTMLElement).closest('input, textarea, select, [contenteditable], dialog');
+      if (typing || e.ctrlKey || e.metaKey || e.altKey) return;
+      if (e.key === 'Escape') {
+        setPlacing(null);
+        setSelected(null);
+        if (tool === 'place') setTool('select');
+        return;
+      }
+      if (selected && selAnnot && (e.key === 'Delete' || e.key === 'Backspace')) {
+        e.preventDefault();
+        remove(selected.pageId, selected.id);
+        return;
+      }
+      const arrows: Record<string, [number, number]> = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
+      if (selected && selAnnot && arrows[e.key]) {
+        e.preventDefault();
+        const step = e.shiftKey ? 10 : 1;
+        // Arrows move things as they look on screen, so undo the page's turn.
+        const rot = pages.find((p) => p.id === selected.pageId)?.rot ?? 0;
+        const [dx, dy] = arrows[e.key];
+        const v = turn(dx * step, dy * step, -rot);
+        update(selected.pageId, moved(selAnnot, v.x, v.y));
+        return;
+      }
+      const t = TOOLS.find((x) => x.key === e.key.toLowerCase());
+      if (t) chooseTool(t.id);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  });
+
+  const activeKind = edit ? 'text' : selAnnot?.kind ?? (tool === 'place' ? null : tool);
+  const current: Partial<Annot> | null = edit ? edit.annot : selAnnot;
+
+  const toolbar = (
+    <div className="edit-bar">
+      <div className="tools" role="toolbar" aria-label="Editing tools">
+        {TOOLS.map((t) => (
+          <button key={t.id} className={`tool${tool === t.id ? ' on' : ''}`} aria-pressed={tool === t.id} title={`${t.label} (${t.key.toUpperCase()})`} onClick={() => chooseTool(t.id)}>
+            {t.icon}
+            <span>{t.label}</span>
+          </button>
+        ))}
+        <span className="tool-sep" aria-hidden />
+        <button className={`tool${placing?.kind === 'image' ? ' on' : ''}`} title="Add an image" onClick={() => imageInput.current?.click()}>
+          <ImagePlus size={18} />
+          <span>Image</span>
+        </button>
+        <button className={`tool${placing?.kind === 'signature' ? ' on' : ''}`} title="Add a signature" onClick={() => setSigning(true)}>
+          <PenTool size={18} />
+          <span>Sign</span>
+        </button>
+        <input
+          ref={imageInput}
+          type="file"
+          accept="image/*"
+          hidden
+          onChange={(e) => {
+            const f = e.target.files?.[0];
+            e.target.value = '';
+            if (f) startPlacing(() => addImage(f), 'image');
+          }}
+        />
+      </div>
+
+      <div className="inspector" aria-label="Options">
+        {(activeKind === 'text' || (!current && tool === 'text')) && (
+          <>
+            <Swatches colors={PALETTES.ink} value={(current as TextAnnot | null)?.color ?? style.textColor} onPick={(c) => restyle({ textColor: c })} label="Text colour" />
+            <label className="mini">
+              <span className="sr-only">Size</span>
+              <select id="text-size" value={Math.round((current as TextAnnot | null)?.size ?? style.size)} onChange={(e) => restyle({ size: Number(e.target.value) })}>
+                {[...new Set([...SIZES, Math.round((current as TextAnnot | null)?.size ?? style.size)])].sort((a, b) => a - b).map((s) => (
+                  <option key={s} value={s}>
+                    {s} pt
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="mini">
+              <span className="sr-only">Font</span>
+              <select id="text-font" value={(current as TextAnnot | null)?.font ?? style.font} onChange={(e) => restyle({ font: e.target.value as Style['font'] })}>
+                <option value="sans">Sans</option>
+                <option value="serif">Serif</option>
+                <option value="mono">Mono</option>
+              </select>
+            </label>
+            <button
+              className={`btn icon${((current as TextAnnot | null)?.bold ?? style.bold) ? ' pressed' : ''}`}
+              aria-pressed={(current as TextAnnot | null)?.bold ?? style.bold}
+              aria-label="Bold"
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => restyle({ bold: !((current as TextAnnot | null)?.bold ?? style.bold) })}
+            >
+              <Bold size={18} />
+            </button>
+          </>
+        )}
+        {activeKind === 'draw' || activeKind === 'ink' ? (
+          <>
+            <Swatches colors={PALETTES.ink} value={current?.kind === 'ink' ? current.color! : style.inkColor} onPick={(c) => restyle({ inkColor: c })} label="Pen colour" />
+            <div className="widths" role="group" aria-label="Pen thickness">
+              {WIDTHS.map((w) => (
+                <button key={w} className={`width${(current?.kind === 'ink' ? (current as { width: number }).width : style.inkWidth) === w ? ' on' : ''}`} aria-label={`${w} point pen`} onClick={() => restyle({ inkWidth: w })}>
+                  <i style={{ width: w + 2, height: w + 2 }} />
+                </button>
+              ))}
+            </div>
+          </>
+        ) : null}
+        {(activeKind === 'highlight' || activeKind === 'underline' || activeKind === 'strike') && (
+          <Swatches
+            colors={activeKind === 'highlight' ? PALETTES.highlight : PALETTES.ink}
+            value={current && 'color' in current ? (current.color as string) : style[activeKind]}
+            onPick={(c) => restyle({ [activeKind]: c })}
+            label="Colour"
+          />
+        )}
+        {activeKind === 'whiteout' && (
+          <Swatches colors={PALETTES.whiteout} value={current?.kind === 'whiteout' ? current.color! : style.whiteout} onPick={(c) => restyle({ whiteout: c })} label="Cover colour" />
+        )}
+        {activeKind === 'note' && (
+          <Swatches colors={PALETTES.note} value={current?.kind === 'note' ? current.color! : style.note} onPick={(c) => restyle({ note: c })} label="Comment colour" />
+        )}
+        {selAnnot?.kind === 'note' && selected && (
+          <textarea
+            key={selAnnot.id}
+            ref={noteBox}
+            id="note-text"
+            className="note-text"
+            defaultValue={selAnnot.text}
+            placeholder="Write a comment…"
+            rows={2}
+            aria-label="Comment text"
+            onBlur={(e) => e.target.value !== selAnnot.text && update(selected.pageId, { ...selAnnot, text: e.target.value })}
+          />
+        )}
+
+        <span className="hint grow">{selAnnot || edit ? '' : HINTS[tool]}</span>
+
+        {selAnnot && selected && !edit && (
+          <>
+            <button
+              className="btn"
+              aria-label="Duplicate"
+              onClick={() => {
+                const copy = { ...moved(selAnnot, 12, 12), id: newId('a') };
+                api.add(selected.pageId, copy);
+              }}
+            >
+              <Copy size={16} />
+              <span className="wide-only">Duplicate</span>
+            </button>
+            <button className="btn danger" aria-label="Delete" onClick={() => remove(selected.pageId, selected.id)}>
+              <Trash2 size={16} />
+              <span className="wide-only">Delete</span>
+            </button>
+          </>
+        )}
+      </div>
+    </div>
+  );
+
+  return (
+    <>
+      <Viewer
+        className={`editing${tool === 'place' ? ' placing' : ''}`}
+        pages={pages}
+        toolbar={toolbar}
+        renderPage={(p, i, width) => <EditPage page={p} index={i} width={width} api={api} />}
+      />
+      {signing && (
+        <SignatureDialog
+          onClose={() => setSigning(false)}
+          onUse={(png) => startPlacing(() => addDataUrl(png), 'signature')}
+        />
+      )}
+    </>
+  );
+}
+
+function Swatches({ colors, value, onPick, label }: { colors: string[]; value: string; onPick: (c: string) => void; label: string }) {
+  const custom = !colors.includes(value.toLowerCase());
+  return (
+    <div className="swatches" role="group" aria-label={label}>
+      {colors.map((c) => (
+        <button
+          key={c}
+          className={`swatch${value.toLowerCase() === c ? ' on' : ''}`}
+          style={{ background: c }}
+          aria-label={c}
+          aria-pressed={value.toLowerCase() === c}
+          onMouseDown={(e) => e.preventDefault()}
+          onClick={() => onPick(c)}
+        />
+      ))}
+      <label className={`swatch custom${custom ? ' on' : ''}`} title="Other colour" style={custom ? { background: value } : undefined}>
+        <span className="sr-only">Other colour</span>
+        <input type="color" value={value} onChange={(e) => onPick(e.target.value)} />
+      </label>
+    </div>
+  );
+}
+

@@ -6,6 +6,7 @@ import { PDFDocument, degrees, EncryptedPDFError } from 'pdf-lib';
 import { zipSync } from 'fflate';
 import type { PageItem } from './model';
 import { normAngle } from './model';
+import { drawAnnots, newDrawContext, type DrawContext } from './drawAnnots';
 
 export class ProtectedFileError extends Error {
   constructor(public fileName: string) {
@@ -32,26 +33,42 @@ function sourceLoader(getSource: SourceBytes) {
   };
 }
 
-export async function buildPdf(
-  pages: PageItem[],
-  getSource: SourceBytes,
-  opts: { title?: string; load?: (id: string) => Promise<PDFDocument> } = {},
-): Promise<Uint8Array> {
+export type BuildOptions = {
+  title?: string;
+  load?: (id: string) => Promise<PDFDocument>;
+  /** Image bytes for image and signature annotations. */
+  getAsset?: DrawContext['getAsset'];
+  rasterizeText?: DrawContext['rasterizeText'];
+};
+
+export async function buildPdf(pages: PageItem[], getSource: SourceBytes, opts: BuildOptions = {}): Promise<Uint8Array> {
   const load = opts.load ?? sourceLoader(getSource);
   const out = await PDFDocument.create();
+  const ctx = newDrawContext(
+    out,
+    opts.getAsset ??
+      (() => {
+        throw new Error('No images available');
+      }),
+    opts.rasterizeText,
+  );
   if (opts.title) out.setTitle(opts.title);
   out.setProducer('PDF Editor (runs in your browser)');
 
   for (const p of pages) {
     if (p.src === null) {
       const size = p.size ?? { w: 595.28, h: 841.89 };
-      out.addPage([size.w, size.h]).setRotation(degrees(normAngle(p.rot)));
+      const blank = out.addPage([size.w, size.h]);
+      await drawAnnots(blank, p.annots ?? [], ctx, 0, { x: 0, y: 0, width: size.w, height: size.h });
+      blank.setRotation(degrees(normAngle(p.rot)));
       continue;
     }
     const src = await load(p.src);
     const [copied] = await out.copyPages(src, [p.index]);
     const page = out.addPage(copied);
-    page.setRotation(degrees(normAngle(page.getRotation().angle + p.rot)));
+    const own = page.getRotation().angle;
+    await drawAnnots(page, p.annots ?? [], ctx, own, page.getCropBox());
+    page.setRotation(degrees(normAngle(own + p.rot)));
   }
   return out.save();
 }
@@ -59,11 +76,11 @@ export async function buildPdf(
 export type SplitFile = { name: string; pages: PageItem[] };
 
 /** Builds several PDFs (sharing one source cache) and zips them. */
-export async function buildZip(files: SplitFile[], getSource: SourceBytes): Promise<Uint8Array> {
+export async function buildZip(files: SplitFile[], getSource: SourceBytes, opts: BuildOptions = {}): Promise<Uint8Array> {
   const load = sourceLoader(getSource);
   const entries: Record<string, Uint8Array> = {};
   for (const f of files) {
-    entries[f.name] = await buildPdf(f.pages, getSource, { load });
+    entries[f.name] = await buildPdf(f.pages, getSource, { ...opts, load });
   }
   // PDFs are already compressed; storing them is faster and about as small.
   return zipSync(entries, { level: 0 });

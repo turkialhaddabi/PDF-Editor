@@ -1,17 +1,22 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Download, FilePlus, Redo2, Undo2, X, LayoutGrid, BookOpen } from 'lucide-react';
+import { Download, FilePlus, Redo2, Undo2, X, LayoutGrid, BookOpen, PencilLine } from 'lucide-react';
 import { useStore } from './state/store';
 import { Home } from './components/Home';
 import { PagesView, type PageOps } from './components/PagesView';
 import { Viewer } from './components/Viewer';
 import { SplitDialog } from './components/SplitDialog';
+import { Editor } from './components/Editor';
+import { getAsset, rasterizeText } from './lib/assets';
 import * as M from './lib/model';
 import { baseSize, closeAll, getSource, openPdf, OpenError } from './lib/sources';
 import { buildPdf, buildZip, ProtectedFileError } from './lib/exportPdf';
 import { saveFile, safeName } from './lib/download';
 import { formatRanges } from './lib/ranges';
 
-type Tab = 'pages' | 'view';
+type Tab = 'pages' | 'edit' | 'view';
+
+/** What every export needs to draw added images and non-Latin text. */
+const exportOpts = { getAsset, rasterizeText };
 
 const isPdf = (f: File) => f.type === 'application/pdf' || /\.pdf$/i.test(f.name);
 
@@ -74,7 +79,7 @@ export default function App() {
 
   const download = () =>
     run(async () => {
-      saveFile(await buildPdf(pages, getSource, { title: name }), `${fileName}.pdf`);
+      saveFile(await buildPdf(pages, getSource, { ...exportOpts, title: name }), `${fileName}.pdf`);
     });
 
   const ops: PageOps = useMemo(() => {
@@ -107,7 +112,7 @@ export default function App() {
         run(async () => {
           const chosen = pages.filter((p) => ids.includes(p.id));
           const numbers = chosen.map((p) => pages.indexOf(p));
-          saveFile(await buildPdf(chosen, getSource, { title: name }), `${fileName} (pages ${formatRanges(numbers)}).pdf`);
+          saveFile(await buildPdf(chosen, getSource, { ...exportOpts, title: name }), `${fileName} (pages ${formatRanges(numbers)}).pdf`);
         }),
       openSplit: () => setSplitOpen(true),
     };
@@ -119,8 +124,8 @@ export default function App() {
       pages: g.map((i) => pages[i]),
     }));
     await run(async () => {
-      if (files.length === 1) saveFile(await buildPdf(files[0].pages, getSource), files[0].name);
-      else saveFile(await buildZip(files, getSource), `${fileName} (split).zip`, 'application/zip');
+      if (files.length === 1) saveFile(await buildPdf(files[0].pages, getSource, exportOpts), files[0].name);
+      else saveFile(await buildZip(files, getSource, exportOpts), `${fileName} (split).zip`, 'application/zip');
     });
   };
 
@@ -214,6 +219,10 @@ export default function App() {
             <LayoutGrid size={18} />
             Pages
           </button>
+          <button className={tab === 'edit' ? 'on' : ''} onClick={() => setTab('edit')} aria-pressed={tab === 'edit'}>
+            <PencilLine size={18} />
+            Edit
+          </button>
           <button className={tab === 'view' ? 'on' : ''} onClick={() => setTab('view')} aria-pressed={tab === 'view'}>
             <BookOpen size={18} />
             View
@@ -251,11 +260,9 @@ export default function App() {
         />
       </header>
 
-      {tab === 'pages' ? (
-        <PagesView pages={pages} sources={sources} selected={selected} ops={ops} />
-      ) : (
-        <Viewer pages={pages} />
-      )}
+      {tab === 'pages' && <PagesView pages={pages} sources={sources} selected={selected} ops={ops} />}
+      {tab === 'edit' && <Editor pages={pages} setPages={(next) => dispatch({ type: 'setPages', pages: next })} notify={notify} />}
+      {tab === 'view' && <Viewer pages={pages} />}
 
       {splitOpen && <SplitDialog pages={pages} selected={selected} onClose={() => setSplitOpen(false)} onSplit={split} />}
       {dragging && <div className="drop-hint">Drop PDFs to add them at the end</div>}

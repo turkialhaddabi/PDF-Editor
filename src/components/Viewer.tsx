@@ -1,18 +1,27 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Minus, Plus, Maximize2 } from 'lucide-react';
 import type { PageItem } from '../lib/model';
-import { pageSize, renderInto } from '../lib/sources';
+import { PageFace } from './PageFace';
 import { Thumb } from './Thumb';
 
 const ZOOMS = [0.5, 0.67, 0.8, 1, 1.25, 1.5, 2, 3];
 
-/** Reads the document: thumbnails on the side, pages scrolling in the middle. */
-export function Viewer({ pages }: { pages: PageItem[] }) {
+type Props = {
+  pages: PageItem[];
+  /** Extra controls shown above the pages (the editing tools). */
+  toolbar?: ReactNode;
+  /** Draws one page; defaults to a plain read-only page. */
+  renderPage?: (page: PageItem, index: number, width: number) => ReactNode;
+  className?: string;
+};
+
+/** Pages scrolling in the middle, thumbnails on the side, zoom on top. */
+export function Viewer({ pages, toolbar, renderPage, className = '' }: Props) {
   const scroller = useRef<HTMLDivElement>(null);
   const [fitWidth, setFitWidth] = useState(800);
   const [zoom, setZoom] = useState(1);
   const [current, setCurrent] = useState(0);
-  const width = Math.round(Math.min(fitWidth, 1100) * zoom);
+  const width = Math.round(Math.min(fitWidth, 1000) * zoom);
 
   useEffect(() => {
     const el = scroller.current;
@@ -39,7 +48,7 @@ export function Viewer({ pages }: { pages: PageItem[] }) {
     );
     el.querySelectorAll('.vpage').forEach((p) => io.observe(p));
     return () => io.disconnect();
-  }, [pages]);
+  }, [pages.length]);
 
   const goTo = (i: number) => {
     const target = scroller.current?.querySelector<HTMLElement>(`.vpage[data-i="${i}"]`);
@@ -52,13 +61,13 @@ export function Viewer({ pages }: { pages: PageItem[] }) {
   };
 
   return (
-    <div className="viewer">
+    <div className={`viewer ${className}`}>
       <aside className="side" aria-label="Page thumbnails">
         <ol>
           {pages.map((p, i) => (
             <li key={p.id}>
               <button className={i === current ? 'on' : ''} onClick={() => goTo(i)} aria-label={`Go to page ${i + 1}`}>
-                <Thumb page={p} width={140} />
+                <Thumb page={p} width={124} />
                 <span>{i + 1}</span>
               </button>
             </li>
@@ -66,6 +75,7 @@ export function Viewer({ pages }: { pages: PageItem[] }) {
         </ol>
       </aside>
       <div className="stage">
+        {toolbar}
         <div className="zoombar">
           <span className="count">
             Page {Math.min(current + 1, pages.length)} of {pages.length}
@@ -83,50 +93,12 @@ export function Viewer({ pages }: { pages: PageItem[] }) {
         </div>
         <div className="scroller" ref={scroller}>
           {pages.map((p, i) => (
-            <ViewerPage key={p.id} page={p} i={i} width={width} />
+            <div className="vpage" data-i={i} key={p.id}>
+              {renderPage ? renderPage(p, i, width) : <PageFace page={p} width={width} mode="canvas" label={`Page ${i + 1}`} />}
+            </div>
           ))}
         </div>
       </div>
-    </div>
-  );
-}
-
-function ViewerPage({ page, i, width }: { page: PageItem; i: number; width: number }) {
-  const box = useRef<HTMLDivElement>(null);
-  const canvas = useRef<HTMLCanvasElement>(null);
-  const [ratio, setRatio] = useState(1.414);
-  const [near, setNear] = useState(false);
-
-  useEffect(() => {
-    let live = true;
-    pageSize(page).then((s) => live && setRatio(s.h / s.w));
-    return () => {
-      live = false;
-    };
-  }, [page]);
-
-  useEffect(() => {
-    const el = box.current;
-    if (!el) return;
-    const io = new IntersectionObserver(([e]) => setNear(e.isIntersecting), { rootMargin: '800px 0px' });
-    io.observe(el);
-    return () => io.disconnect();
-  }, []);
-
-  useEffect(() => {
-    if (!near || !canvas.current) return;
-    const signal = { cancelled: false };
-    // Waits a moment so dragging the zoom doesn't start a render per step.
-    const t = setTimeout(() => renderInto(canvas.current!, page, width, signal).catch(() => {}), 60);
-    return () => {
-      signal.cancelled = true;
-      clearTimeout(t);
-    };
-  }, [near, page, width]);
-
-  return (
-    <div className="vpage" data-i={i} ref={box} style={{ width, height: Math.round(width * ratio) }}>
-      <canvas ref={canvas} aria-label={`Page ${i + 1}`} />
     </div>
   );
 }

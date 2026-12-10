@@ -1,3 +1,5 @@
+import type { Annot } from './annots';
+
 // The document being edited is a list of pages. Each page points at a page in
 // one of the opened source files (or is a blank page), plus the rotation the
 // user added. Nothing touches the original files until export.
@@ -13,6 +15,8 @@ export type PageItem = {
   rot: number;
   /** Size in points, for blank pages only. */
   size?: { w: number; h: number };
+  /** Text, drawings, highlights and so on added to the page. */
+  annots?: Annot[];
 };
 
 export type SourceMeta = {
@@ -45,7 +49,7 @@ export function duplicatePages(pages: PageItem[], ids: Set<string>): { pages: Pa
   for (const p of pages) {
     out.push(p);
     if (ids.has(p.id)) {
-      const copy = { ...p, id: newId() };
+      const copy = { ...p, id: newId(), annots: p.annots?.map((a) => ({ ...a, id: newId('a') })) };
       out.push(copy);
       added.push(copy.id);
     }
@@ -77,4 +81,9 @@ export function insertAfter(pages: PageItem[], afterId: string | null, item: Pag
   const out = pages.slice();
   out.splice(i + 1, 0, item);
   return out;
+}
+
+/** Replaces one page's annotations. */
+export function setAnnots(pages: PageItem[], pageId: string, fn: (a: Annot[]) => Annot[]): PageItem[] {
+  return pages.map((p) => (p.id === pageId ? { ...p, annots: fn(p.annots ?? []) } : p));
 }
