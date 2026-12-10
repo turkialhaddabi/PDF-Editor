@@ -37,7 +37,7 @@ Shortcuts: `Ctrl/Cmd+Z` undo, `Ctrl/Cmd+Shift+Z` redo, `Ctrl/Cmd+S` download, `E
 
 ## Use it
 
-Once GitHub Pages is switched on (Settings > Pages > Source: GitHub Actions), every change merged into `main` is published automatically to https://turkialhaddabi.github.io/pdf-editor/. Nothing to install.
+Once GitHub Pages is switched on (Settings > Pages > Source: GitHub Actions), every change merged into `main` is published automatically to https://turkialhaddabi.github.io/PDF-Editor/. Nothing to install.
 
 ## Run it on your computer (for development)
 
