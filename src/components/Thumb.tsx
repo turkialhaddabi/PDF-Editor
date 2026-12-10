@@ -1,37 +1,31 @@
 import { useEffect, useRef, useState } from 'react';
 import type { PageItem } from '../lib/model';
-import { thumbnail } from '../lib/sources';
+import { PageFace, displaySize, useBaseSize } from './PageFace';
 
-/** A page thumbnail that renders only once it scrolls near the screen. */
-export function Thumb({ page, width = 220 }: { page: PageItem; width?: number }) {
+/**
+ * A page thumbnail (with its annotations) fitted into a 3:4 box. It renders
+ * only once it scrolls near the screen.
+ */
+export function Thumb({ page, width = 150 }: { page: PageItem; width?: number }) {
   const ref = useRef<HTMLDivElement>(null);
-  const [url, setUrl] = useState('');
-  const [visible, setVisible] = useState(false);
-  const landscape = page.rot % 180 !== 0;
+  const [boxW, setBoxW] = useState(width);
+  const base = useBaseSize(page);
 
   useEffect(() => {
     const el = ref.current;
     if (!el) return;
-    const io = new IntersectionObserver(([e]) => e.isIntersecting && setVisible(true), { rootMargin: '400px' });
-    io.observe(el);
-    return () => io.disconnect();
+    const ro = new ResizeObserver(() => el.clientWidth && setBoxW(el.clientWidth));
+    ro.observe(el);
+    return () => ro.disconnect();
   }, []);
 
-  useEffect(() => {
-    if (!visible) return;
-    let live = true;
-    thumbnail(page, width)
-      .then((u) => live && setUrl(u))
-      .catch(() => live && setUrl(''));
-    return () => {
-      live = false;
-    };
-    // Re-render only when what the page shows changes.
-  }, [visible, page.src, page.index, page.rot, page.size?.w, page.size?.h, width]);
+  const boxH = (boxW * 4) / 3;
+  const d = base ? displaySize(base, page.rot) : null;
+  const w = d ? Math.floor(Math.min(boxW, (boxH * d.w) / d.h)) : 0;
 
   return (
-    <div ref={ref} className={`thumb${url ? '' : ' loading'}${landscape ? ' wide' : ''}`}>
-      {url && <img src={url} alt="" draggable={false} />}
+    <div ref={ref} className={`thumb${d ? '' : ' loading'}`}>
+      {d && <PageFace page={page} width={w} mode="image" />}
     </div>
   );
 }
