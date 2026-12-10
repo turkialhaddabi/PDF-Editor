@@ -23,7 +23,11 @@ Shortcuts: `Ctrl/Cmd+Z` undo, `Ctrl/Cmd+Shift+Z` redo, `Ctrl/Cmd+S` download, `C
 5. Export: pages to PNG/JPG, images to PDF, capture an area, extract text, file info
 6. Compare two PDFs: side by side, overlay, blink
 
-## Run it on your computer
+## Use it
+
+Once GitHub Pages is switched on (Settings > Pages > Source: GitHub Actions), every change merged into `main` is published automatically to https://turkialhaddabi.github.io/pdf-editor/. Nothing to install.
+
+## Run it on your computer (for development)
 
 You need [Node.js](https://nodejs.org) 22 or newer.
 
