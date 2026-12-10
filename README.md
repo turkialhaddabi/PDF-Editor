@@ -11,7 +11,7 @@ A free PDF editor that runs entirely in your browser. No account, no fees, no up
 - **Save selected pages** as a new PDF.
 - **Edit** what's on the pages:
   - **Text**: click and type, any size, colour, font, bold. Arabic and other scripts work too.
-  - **Draw** freehand with a pen of any colour and thickness.
+  - **Draw** freehand with a pen of any colour and thickness, and erase strokes with the eraser.
   - **Highlight, underline, strike out**: drag across text; marks snap to the lines.
   - **White-out**: cover something up, then type a correction on top.
   - **Comments**: pinned notes that show up as real comments in other PDF readers.
@@ -24,7 +24,7 @@ A free PDF editor that runs entirely in your browser. No account, no fees, no up
 Shortcuts: `Ctrl/Cmd+Z` undo, `Ctrl/Cmd+Shift+Z` redo, `Ctrl/Cmd+S` download, `Esc` clear the selection.
 
 - Pages tab: `Ctrl/Cmd+A` select all, `Delete` delete selected pages, `R` / `Shift+R` rotate them.
-- Edit tab: `V` select, `T` text, `D` draw, `H` highlight, `U` underline, `S` strike out, `W` white-out, `N` comment; `Delete` removes the selected item; arrow keys nudge it (`Shift` for bigger steps).
+- Edit tab: `V` select, `T` text, `D` draw, `E` eraser, `H` highlight, `U` underline, `S` strike out, `W` white-out, `N` comment; `Delete` removes the selected item; arrow keys nudge it (`Shift` for bigger steps).
 
 ## Planned
 
