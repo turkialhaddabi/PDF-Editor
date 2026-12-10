@@ -7,7 +7,7 @@ import { textBoxes } from '../lib/sources';
 import { AnnotBox, Content, textStyle } from './AnnotLayer';
 import { PageFace } from './PageFace';
 
-export type Tool = 'select' | 'text' | 'draw' | 'highlight' | 'underline' | 'strike' | 'whiteout' | 'note' | 'place';
+export type Tool = 'select' | 'text' | 'draw' | 'erase' | 'highlight' | 'underline' | 'strike' | 'whiteout' | 'note' | 'place';
 
 export type Style = {
   textColor: string;
@@ -37,6 +37,7 @@ export type EditApi = {
   select: (pageId: string, id: string | null) => void;
   add: (pageId: string, a: Annot) => void;
   update: (pageId: string, a: Annot) => void;
+  removeMany: (pageId: string, ids: string[]) => void;
   startEdit: (e: TextEdit) => void;
   changeEdit: (a: TextAnnot) => void;
   finishEdit: () => void;
@@ -47,23 +48,26 @@ type Gesture =
   | { kind: 'move'; id: string; start: Pt; orig: Annot }
   | { kind: 'resize'; id: string; start: Pt; orig: Annot }
   | { kind: 'ink'; pts: number[] }
-  | { kind: 'rect'; start: Pt; now: Pt };
+  | { kind: 'rect'; start: Pt; now: Pt }
+  | { kind: 'erase'; ids: string[] };
 
 type Pt = { x: number; y: number };
 
 export function EditPage({ page, index, width, api }: { page: PageItem; index: number; width: number; api: EditApi }) {
   const editing = api.edit?.pageId === page.id ? api.edit : null;
   const [draft, setDraft] = useState<Annot | null>(null);
+  /** Items the eraser has passed over; removed for good when the drag ends. */
+  const [erased, setErased] = useState<string[]>([]);
   const hide = useMemo(() => {
-    const s = new Set<string>();
+    const s = new Set<string>(erased);
     if (draft) s.add(draft.id);
     if (editing) s.add(editing.annot.id);
     return s;
-  }, [draft, editing]);
+  }, [draft, editing, erased]);
 
   return (
     <PageFace page={page} width={width} mode="canvas" hide={hide} label={`Page ${index + 1}`}>
-      {(scale, base) => <Layer page={page} scale={scale} base={base} api={api} editing={editing} draft={draft} setDraft={setDraft} />}
+      {(scale, base) => <Layer page={page} scale={scale} base={base} api={api} editing={editing} draft={draft} setDraft={setDraft} setErased={setErased} />}
     </PageFace>
   );
 }
@@ -76,9 +80,10 @@ type LayerProps = {
   editing: TextEdit | null;
   draft: Annot | null;
   setDraft: (a: Annot | null) => void;
+  setErased: (ids: string[]) => void;
 };
 
-function Layer({ page, scale: s, base, api, editing, draft, setDraft }: LayerProps) {
+function Layer({ page, scale: s, base, api, editing, draft, setDraft, setErased }: LayerProps) {
   const el = useRef<HTMLDivElement>(null);
   const gesture = useRef<Gesture | null>(null);
   const [live, setLive] = useState<Gesture | null>(null);
@@ -137,6 +142,13 @@ function Layer({ page, scale: s, base, api, editing, draft, setDraft }: LayerPro
         e.preventDefault();
         begin(e, { kind: 'rect', start: p, now: p });
         return;
+      case 'erase': {
+        e.preventDefault();
+        const g: Gesture = { kind: 'erase', ids: [] };
+        begin(e, g);
+        eraseAt(g, p);
+        return;
+      }
       case 'note': {
         const n = 22;
         api.add(page.id, { id: newId('a'), kind: 'note', x: p.x - n / 2, y: p.y - n / 2, w: n, h: n, angle: 0, text: '', color: style.note });
@@ -170,6 +182,8 @@ function Layer({ page, scale: s, base, api, editing, draft, setDraft }: LayerPro
       const next = { ...g, pts: [...g.pts, q.x, q.y] };
       gesture.current = next;
       setLive(next);
+    } else if (g.kind === 'erase') {
+      eraseAt(g, p);
     } else if (g.kind === 'rect') {
       const next = { ...g, now: clamp(p) };
       gesture.current = next;
@@ -186,6 +200,11 @@ function Layer({ page, scale: s, base, api, editing, draft, setDraft }: LayerPro
     gesture.current = null;
     setLive(null);
     if (!g) return;
+    if (g.kind === 'erase') {
+      if (g.ids.length) api.removeMany(page.id, g.ids);
+      setErased([]);
+      return;
+    }
     if (g.kind === 'move' || g.kind === 'resize') {
       if (draft && (Math.abs(draft.x - g.orig.x) > 0.3 || Math.abs(draft.y - g.orig.y) > 0.3 || Math.abs(draft.w - g.orig.w) > 0.3)) {
         api.update(page.id, draft);
@@ -217,6 +236,38 @@ function Layer({ page, scale: s, base, api, editing, draft, setDraft }: LayerPro
         addMark(tool as MarkKind, r);
       }
     }
+  }
+
+  /** Marks drawings and highlights under the eraser (about 10 screen pixels around it). */
+  function eraseAt(g: Extract<Gesture, { kind: 'erase' }>, p: Pt) {
+    const r = 10 / s;
+    let changed = false;
+    for (const a of annots) {
+      if (g.ids.includes(a.id)) continue;
+      if (p.x < a.x - r || p.x > a.x + a.w + r || p.y < a.y - r || p.y > a.y + a.h + r) continue;
+      let hit = false;
+      if (a.kind === 'ink') {
+        const sx = a.w / (a.vw || 1);
+        const sy = a.h / (a.vh || 1);
+        const reach = r + (a.width * Math.sqrt(sx * sy)) / 2;
+        hit = a.strokes.some((pts) => {
+          for (let i = 0; i < pts.length; i += 2) {
+            const x = a.x + pts[i] * sx;
+            const y = a.y + pts[i + 1] * sy;
+            if (Math.hypot(x - p.x, y - p.y) <= reach) return true;
+            if (i + 2 < pts.length && segDist(p, { x, y }, { x: a.x + pts[i + 2] * sx, y: a.y + pts[i + 3] * sy }) <= reach) return true;
+          }
+          return false;
+        });
+      } else if (a.kind === 'highlight' || a.kind === 'underline' || a.kind === 'strike') {
+        hit = a.rects.some((q) => p.x >= a.x + q.x - r && p.x <= a.x + q.x + q.w + r && p.y >= a.y + q.y - r && p.y <= a.y + q.y + q.h + r);
+      }
+      if (hit) {
+        g.ids.push(a.id);
+        changed = true;
+      }
+    }
+    if (changed) setErased([...g.ids]);
   }
 
   async function addMark(kind: MarkKind, r: Rect) {
@@ -290,6 +341,15 @@ function Layer({ page, scale: s, base, api, editing, draft, setDraft }: LayerPro
       {editing && <TextEditor key={editing.annot.id} edit={editing} scale={s} api={api} />}
     </div>
   );
+}
+
+/** Distance from p to the segment a–b. */
+function segDist(p: Pt, a: Pt, b: Pt) {
+  const dx = b.x - a.x;
+  const dy = b.y - a.y;
+  const len = dx * dx + dy * dy;
+  const t = len ? Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / len)) : 0;
+  return Math.hypot(p.x - (a.x + t * dx), p.y - (a.y + t * dy));
 }
 
 function RectPreview({ r, s, tool, style }: { r: Rect; s: number; tool: Tool; style: Style }) {

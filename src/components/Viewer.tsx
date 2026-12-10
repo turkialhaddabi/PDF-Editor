@@ -8,15 +8,17 @@ const ZOOMS = [0.5, 0.67, 0.8, 1, 1.25, 1.5, 2, 3];
 
 type Props = {
   pages: PageItem[];
-  /** Extra controls shown above the pages (the editing tools). */
+  /** Extra controls shown in the bar above the pages (the editing tools). */
   toolbar?: ReactNode;
+  /** Floats over the top of the pages, e.g. a tool's options. */
+  overlay?: ReactNode;
   /** Draws one page; defaults to a plain read-only page. */
   renderPage?: (page: PageItem, index: number, width: number) => ReactNode;
   className?: string;
 };
 
 /** Pages scrolling in the middle, thumbnails on the side, zoom on top. */
-export function Viewer({ pages, toolbar, renderPage, className = '' }: Props) {
+export function Viewer({ pages, toolbar, overlay, renderPage, className = '' }: Props) {
   const scroller = useRef<HTMLDivElement>(null);
   const [fitWidth, setFitWidth] = useState(800);
   const [zoom, setZoom] = useState(1);
@@ -75,28 +77,34 @@ export function Viewer({ pages, toolbar, renderPage, className = '' }: Props) {
         </ol>
       </aside>
       <div className="stage">
-        {toolbar}
-        <div className="zoombar">
-          <span className="count">
-            Page {Math.min(current + 1, pages.length)} of {pages.length}
-          </span>
-          <button className="btn icon ghost" aria-label="Zoom out" onClick={() => step(-1)} disabled={zoom <= ZOOMS[0]}>
-            <Minus size={18} />
-          </button>
-          <span className="zoom">{Math.round(zoom * 100)}%</span>
-          <button className="btn icon ghost" aria-label="Zoom in" onClick={() => step(1)} disabled={zoom >= ZOOMS.at(-1)!}>
-            <Plus size={18} />
-          </button>
-          <button className="btn icon ghost" aria-label="Fit to width" title="Fit to width" onClick={() => setZoom(1)}>
-            <Maximize2 size={18} />
-          </button>
+        <div className={`stagebar${toolbar ? ' with-tools' : ''}`}>
+          {toolbar}
+          <div className="zoomctl">
+            <span className="count">
+              <span className="wide-only">Page </span>
+              {Math.min(current + 1, pages.length)} of {pages.length}
+            </span>
+            <button className="btn icon ghost" aria-label="Zoom out" onClick={() => step(-1)} disabled={zoom <= ZOOMS[0]}>
+              <Minus size={18} />
+            </button>
+            <span className="zoom">{Math.round(zoom * 100)}%</span>
+            <button className="btn icon ghost" aria-label="Zoom in" onClick={() => step(1)} disabled={zoom >= ZOOMS.at(-1)!}>
+              <Plus size={18} />
+            </button>
+            <button className="btn icon ghost fit-btn" aria-label="Fit to width" title="Fit to width" onClick={() => setZoom(1)}>
+              <Maximize2 size={18} />
+            </button>
+          </div>
         </div>
-        <div className="scroller" ref={scroller}>
-          {pages.map((p, i) => (
-            <div className="vpage" data-i={i} key={p.id}>
-              {renderPage ? renderPage(p, i, width) : <PageFace page={p} width={width} mode="canvas" label={`Page ${i + 1}`} />}
-            </div>
-          ))}
+        <div className="stage-body">
+          {overlay}
+          <div className="scroller" ref={scroller}>
+            {pages.map((p, i) => (
+              <div className="vpage" data-i={i} key={p.id}>
+                {renderPage ? renderPage(p, i, width) : <PageFace page={p} width={width} mode="canvas" label={`Page ${i + 1}`} />}
+              </div>
+            ))}
+          </div>
         </div>
       </div>
     </div>

@@ -1,8 +1,10 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   Bold,
   Copy,
   Eraser,
+  SquareDashed,
+  Pen,
   Highlighter,
   ImagePlus,
   MessageSquarePlus,
@@ -13,6 +15,7 @@ import {
   Trash2,
   Type,
   Underline,
+  X,
 } from 'lucide-react';
 import { setAnnots, newId, type PageItem } from '../lib/model';
 import { moved, type Annot, type TextAnnot } from '../lib/annots';
@@ -35,7 +38,7 @@ const TOOLS: { id: Tool; label: string; key: string; icon: ReactNode }[] = [
   { id: 'highlight', label: 'Highlight', key: 'h', icon: <Highlighter size={18} /> },
   { id: 'underline', label: 'Underline', key: 'u', icon: <Underline size={18} /> },
   { id: 'strike', label: 'Strike out', key: 's', icon: <Strikethrough size={18} /> },
-  { id: 'whiteout', label: 'White-out', key: 'w', icon: <Eraser size={18} /> },
+  { id: 'whiteout', label: 'White-out', key: 'w', icon: <SquareDashed size={18} /> },
   { id: 'note', label: 'Comment', key: 'n', icon: <MessageSquarePlus size={18} /> },
 ];
 
@@ -43,6 +46,7 @@ const HINTS: Record<Tool, string> = {
   select: 'Click something you added to move, resize or change it.',
   text: 'Click where the text should go, then type. Click a text box to change it.',
   draw: 'Draw with your mouse, finger or pen.',
+  erase: 'Drag over drawings or highlights to erase them.',
   highlight: 'Drag across text to highlight it.',
   underline: 'Drag across text to underline it.',
   strike: 'Drag across text to strike it out.',
@@ -79,8 +83,15 @@ export function Editor({ pages, setPages, notify }: Props) {
   const [edit, setEdit] = useState<TextEdit | null>(null);
   const [placing, setPlacing] = useState<Placing | null>(null);
   const [signing, setSigning] = useState(false);
+  /** Whether the floating options panel is open, and which tool button it hangs from. */
+  const [opts, setOpts] = useState<{ open: boolean; anchor: Tool }>({ open: false, anchor: 'text' });
   const imageInput = useRef<HTMLInputElement>(null);
   const noteBox = useRef<HTMLTextAreaElement>(null);
+  const panelEl = useRef<HTMLDivElement>(null);
+  const buttons = useRef<Partial<Record<Tool, HTMLButtonElement | null>>>({});
+  const [panelLeft, setPanelLeft] = useState(8);
+  const openOpts = (anchor: Tool) => setOpts({ open: true, anchor });
+  const closeOpts = () => setOpts((o) => (o.open ? { ...o, open: false } : o));
 
   // Latest values for callbacks that outlive a render (blur handlers, keys).
   const pagesRef = useRef(pages);
@@ -135,17 +146,24 @@ export function Editor({ pages, setPages, notify }: Props) {
     select: (pageId, id) => {
       if (editRef.current) finishEdit();
       setSelected(id ? { pageId, id } : null);
+      if (id) openOpts('select');
+      else closeOpts();
     },
     add: (pageId, a) => {
       setPages(setAnnots(pagesRef.current, pageId, (l) => [...l, a]));
       setSelected({ pageId, id: a.id });
-      if (a.kind === 'note') setTimeout(() => noteBox.current?.focus(), 30);
+      if (a.kind === 'note') {
+        openOpts('note');
+        setTimeout(() => noteBox.current?.focus(), 30);
+      }
     },
     update,
+    removeMany: (pageId, ids) => setPages(setAnnots(pagesRef.current, pageId, (l) => l.filter((x) => !ids.includes(x.id)))),
     startEdit: (e) => {
       if (editRef.current && editRef.current.annot.id !== e.annot.id) finishEdit();
       setSelected(null);
       setEdit(e);
+      openOpts('text');
     },
     changeEdit: (a) => setEdit((e) => (e ? { ...e, annot: a } : e)),
     finishEdit,
@@ -160,6 +178,9 @@ export function Editor({ pages, setPages, notify }: Props) {
     setPlacing(null);
     setTool(t);
     if (t !== 'select') setSelected(null);
+    // Clicking a tool shows its options; clicking it again hides them.
+    if (t === 'select') closeOpts();
+    else setOpts((o) => ({ open: !(o.open && o.anchor === t && tool === t), anchor: t }));
   };
 
   async function startPlacing(make: () => Promise<string>, kind: Placing['kind']) {
@@ -206,6 +227,7 @@ export function Editor({ pages, setPages, notify }: Props) {
       if (e.key === 'Escape') {
         setPlacing(null);
         setSelected(null);
+        closeOpts();
         if (tool === 'place') setTool('select');
         return;
       }
@@ -225,6 +247,11 @@ export function Editor({ pages, setPages, notify }: Props) {
         update(selected.pageId, moved(selAnnot, v.x, v.y));
         return;
       }
+      if (e.key.toLowerCase() === 'e') {
+        chooseTool('draw');
+        setTool('erase');
+        return;
+      }
       const t = TOOLS.find((x) => x.key === e.key.toLowerCase());
       if (t) chooseTool(t.id);
     };
@@ -235,21 +262,45 @@ export function Editor({ pages, setPages, notify }: Props) {
   const activeKind = edit ? 'text' : selAnnot?.kind ?? (tool === 'place' ? null : tool);
   const current: Partial<Annot> | null = edit ? edit.annot : selAnnot;
 
+  const hasOptions = !!(edit || selAnnot) || ['text', 'draw', 'erase', 'highlight', 'underline', 'strike', 'whiteout', 'note'].includes(tool);
+  const showPanel = opts.open && hasOptions;
+
+  // Hangs the panel under its tool button, kept inside the page area.
+  useLayoutEffect(() => {
+    if (!showPanel) return;
+    const btn = buttons.current[opts.anchor === 'erase' ? 'draw' : opts.anchor];
+    const panel = panelEl.current;
+    if (!btn || !panel) return;
+    const area = panel.parentElement!;
+    const want = btn.getBoundingClientRect().left - area.getBoundingClientRect().left;
+    setPanelLeft(Math.round(Math.max(8, Math.min(want, area.clientWidth - panel.offsetWidth - 8))));
+  });
+
   const toolbar = (
-    <div className="edit-bar">
+    <>
       <div className="tools" role="toolbar" aria-label="Editing tools">
         {TOOLS.map((t) => (
-          <button key={t.id} className={`tool${tool === t.id ? ' on' : ''}`} aria-pressed={tool === t.id} title={`${t.label} (${t.key.toUpperCase()})`} onClick={() => chooseTool(t.id)}>
+          <button
+            key={t.id}
+            ref={(el) => {
+              buttons.current[t.id] = el;
+            }}
+            className={`tool${tool === t.id || (t.id === 'draw' && tool === 'erase') ? ' on' : ''}`}
+            aria-pressed={tool === t.id || (t.id === 'draw' && tool === 'erase')}
+            aria-expanded={t.id !== 'select' ? showPanel && opts.anchor === t.id : undefined}
+            title={`${t.label} (${t.key.toUpperCase()}): ${HINTS[t.id]}`}
+            onClick={() => chooseTool(t.id)}
+          >
             {t.icon}
             <span>{t.label}</span>
           </button>
         ))}
         <span className="tool-sep" aria-hidden />
-        <button className={`tool${placing?.kind === 'image' ? ' on' : ''}`} title="Add an image" onClick={() => imageInput.current?.click()}>
+        <button className={`tool${placing?.kind === 'image' ? ' on' : ''}`} title="Add an image, then click on a page to place it" onClick={() => imageInput.current?.click()}>
           <ImagePlus size={18} />
           <span>Image</span>
         </button>
-        <button className={`tool${placing?.kind === 'signature' ? ' on' : ''}`} title="Add a signature" onClick={() => setSigning(true)}>
+        <button className={`tool${placing?.kind === 'signature' ? ' on' : ''}`} title="Draw, type or upload a signature, then click on a page to place it" onClick={() => setSigning(true)}>
           <PenTool size={18} />
           <span>Sign</span>
         </button>
@@ -265,8 +316,12 @@ export function Editor({ pages, setPages, notify }: Props) {
           }}
         />
       </div>
+    </>
+  );
 
-      <div className="inspector" aria-label="Options">
+  const panel = showPanel && (
+    <div className="opts-panel" ref={panelEl} style={{ left: panelLeft }} role="dialog" aria-label="Options">
+      <div className="inspector">
         {(activeKind === 'text' || (!current && tool === 'text')) && (
           <>
             <Swatches colors={PALETTES.ink} value={(current as TextAnnot | null)?.color ?? style.textColor} onPick={(c) => restyle({ textColor: c })} label="Text colour" />
@@ -299,9 +354,25 @@ export function Editor({ pages, setPages, notify }: Props) {
             </button>
           </>
         )}
-        {activeKind === 'draw' || activeKind === 'ink' ? (
+        {activeKind === 'draw' || activeKind === 'erase' || activeKind === 'ink' ? (
           <>
-            <Swatches colors={PALETTES.ink} value={current?.kind === 'ink' ? current.color! : style.inkColor} onPick={(c) => restyle({ inkColor: c })} label="Pen colour" />
+            {!selAnnot && (
+              <div className="seg mini-seg" role="group" aria-label="Pen or eraser">
+                <button className={tool === 'draw' ? 'on' : ''} aria-pressed={tool === 'draw'} onMouseDown={(e) => e.preventDefault()} onClick={() => setTool('draw')}>
+                  <Pen size={16} />
+                  Pen
+                </button>
+                <button className={tool === 'erase' ? 'on' : ''} aria-pressed={tool === 'erase'} onMouseDown={(e) => e.preventDefault()} onClick={() => setTool('erase')}>
+                  <Eraser size={16} />
+                  Eraser
+                </button>
+              </div>
+            )}
+            {tool === 'erase' && !selAnnot && <span className="hint">Drag over a drawing or highlight to erase it</span>}
+            {(tool !== 'erase' || selAnnot) && (
+              <Swatches colors={PALETTES.ink} value={current?.kind === 'ink' ? current.color! : style.inkColor} onPick={(c) => restyle({ inkColor: c })} label="Pen colour" />
+            )}
+            {(tool !== 'erase' || selAnnot) && (
             <div className="widths" role="group" aria-label="Pen thickness">
               {WIDTHS.map((w) => (
                 <button key={w} className={`width${(current?.kind === 'ink' ? (current as { width: number }).width : style.inkWidth) === w ? ' on' : ''}`} aria-label={`${w} point pen`} onClick={() => restyle({ inkWidth: w })}>
@@ -309,6 +380,7 @@ export function Editor({ pages, setPages, notify }: Props) {
                 </button>
               ))}
             </div>
+            )}
           </>
         ) : null}
         {(activeKind === 'highlight' || activeKind === 'underline' || activeKind === 'strike') && (
@@ -339,8 +411,6 @@ export function Editor({ pages, setPages, notify }: Props) {
           />
         )}
 
-        <span className="hint grow">{selAnnot || edit ? '' : HINTS[tool]}</span>
-
         {selAnnot && selected && !edit && (
           <>
             <button
@@ -361,8 +431,13 @@ export function Editor({ pages, setPages, notify }: Props) {
           </>
         )}
       </div>
+      <button className="btn icon ghost opts-close" aria-label="Hide options" title="Hide options" onMouseDown={(e) => e.preventDefault()} onClick={closeOpts}>
+        <X size={16} />
+      </button>
     </div>
   );
+
+  const placingNote = tool === 'place' && <div className="placing-note">Click on a page to place it · Esc to cancel</div>;
 
   return (
     <>
@@ -370,7 +445,22 @@ export function Editor({ pages, setPages, notify }: Props) {
         className={`editing${tool === 'place' ? ' placing' : ''}`}
         pages={pages}
         toolbar={toolbar}
-        renderPage={(p, i, width) => <EditPage page={p} index={i} width={width} api={api} />}
+        overlay={
+          <>
+            {panel}
+            {placingNote}
+          </>
+        }
+        renderPage={(p, i, width) => (
+          <div
+            onPointerDownCapture={() => {
+              // Drawing or marking on the page tucks the options away.
+              if (['draw', 'erase', 'highlight', 'underline', 'strike', 'whiteout', 'place'].includes(tool)) closeOpts();
+            }}
+          >
+            <EditPage page={p} index={i} width={width} api={api} />
+          </div>
+        )}
       />
       {signing && (
         <SignatureDialog
