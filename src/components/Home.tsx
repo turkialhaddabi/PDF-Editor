@@ -25,7 +25,7 @@ export function Home({ onFiles, busy }: { onFiles: (files: File[]) => void; busy
           <input
             id="home-files"
             type="file"
-            accept="application/pdf,.pdf"
+            accept="application/pdf,.pdf,image/*"
             multiple
             onChange={(e) => {
               onFiles([...(e.target.files ?? [])]);
@@ -33,8 +33,8 @@ export function Home({ onFiles, busy }: { onFiles: (files: File[]) => void; busy
             }}
           />
           <FileUp size={40} strokeWidth={1.5} />
-          <strong>{busy ? 'Opening…' : 'Choose PDF files'}</strong>
-          <span>or drop them here. Pick several to merge them.</span>
+          <strong>{busy ? 'Opening…' : 'Choose PDFs or pictures'}</strong>
+          <span>or drop them here. Pick several to merge them. Each picture becomes a page.</span>
         </label>
         <p className="private">
           <Lock size={16} />

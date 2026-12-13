@@ -54,9 +54,13 @@ export type BuildOptions = {
   removeHidden?: boolean;
   /** Flattening and compression. */
   finish?: FinishOptions;
+  /** Author, subject and keywords for the file's properties. */
+  meta?: DocMeta;
   /** Told the file size before and after the final step. */
   onSize?: (before: number, after: number) => void;
 };
+
+export type DocMeta = { title?: string; author?: string; subject?: string; keywords?: string };
 
 /** The areas of a page whose original content is removed when saving. */
 export function redactAreas(p: PageItem, removeHidden = false): Rect[] {
@@ -123,7 +127,12 @@ export async function buildPdf(pages: PageItem[], getSource: SourceBytes, opts: 
   const plans = (opts.stamps ?? []).map((s) => ({ s, plan: stampPlan(s, pages.length, opts.fileName ?? opts.title ?? '') }));
   const stampsFor = (i: number): StampOnPage[] =>
     plans.flatMap(({ s, plan }) => (plan[i] ? [{ stamp: s, text: s.kind === 'text' ? fillText(s, plan[i]!) : '' }] : []));
-  if (opts.title) out.setTitle(opts.title);
+  const meta = opts.meta ?? {};
+  const title = meta.title?.trim() || opts.title;
+  if (title) out.setTitle(title);
+  if (meta.author?.trim()) out.setAuthor(meta.author.trim());
+  if (meta.subject?.trim()) out.setSubject(meta.subject.trim());
+  if (meta.keywords?.trim()) out.setKeywords(meta.keywords.split(',').map((k) => k.trim()).filter(Boolean));
   out.setProducer('PDF Editor (runs in your browser)');
 
   for (const [i, p] of pages.entries()) {

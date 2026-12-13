@@ -5,6 +5,7 @@ A free PDF editor that runs entirely in your browser. No account, no fees, no up
 ## What it does today
 
 - **Merge**: open several PDFs at once, or add more at any time. Pages are tagged by file.
+- **Pictures to PDF**: open JPG, PNG and other pictures along with PDFs; each becomes an A4 page.
 - **Organize pages**: drag to reorder, rotate, duplicate, delete, move to start or end, add blank pages.
 - **Pick pages by range**: type `3-7, 12` (or `10-` for 10 to the end) to select or remove pages.
 - **Split**: every N pages, by ranges, after selected pages, or one file per page (saved as a .zip).
@@ -27,6 +28,11 @@ A free PDF editor that runs entirely in your browser. No account, no fees, no up
   - **Crop**: drag a box on a page, adjust it, copy it to every page, or trim white edges automatically. Nothing is cut away, so a crop can always be removed.
   - **Page size and margins**: put pages on A4, Letter, Legal, A3 or A5 (scaled to fit and centred) and add margins, for all pages or one.
   - Text stays real text and links keep working. Everything previews live and can be undone.
+- **Export**:
+  - **Images**: save pages as PNG or JPG at 72, 150 or 300 dpi; several pages come as a .zip.
+  - **Text**: copy all the text or save it as a .txt file (redacted text is left out).
+  - **Capture**: drag a box on a page to get a sharp PNG of just that part, to copy or download.
+  - **File info**: page sizes, and for each file its PDF version, fonts (and whether they're included), pictures, form fields, bookmarks and dates. Set the title, author, subject and keywords saved into the file.
 - **View**: read the document with page thumbnails and zoom.
 - **Download options** (the arrow next to Download):
   - **File size**: original quality, smaller, or smallest. Large pictures are shrunk and re-saved as JPEG; the toast says how much smaller the file got.
@@ -86,6 +92,7 @@ Code map:
 - `src/lib/layout.ts`: crop, margins and paper size of a page; `src/lib/layoutPdf.ts` applies them when saving
 - `src/lib/stamps.ts`: watermarks, page numbers and text stamps; `src/components/LayoutView.tsx` is the Layout tab
 - `src/lib/secure.ts`: redaction, finding text, flattening and compression with MuPDF (WebAssembly, loaded only when needed)
+- `src/lib/exporters.ts`: pages to pictures, text, captures; `src/lib/fileInfo.ts`: file facts; `src/components/ExportView.tsx` is the Export tab
 - `src/lib/fonts.ts`: the fonts and matching a PDF font name to them; `src/lib/fontFaces.ts` loads them in the browser; `src/lib/retype.ts` builds "Edit text" items
 - `src/state/store.ts`: app state with undo and redo
 - `src/components/`: the screens

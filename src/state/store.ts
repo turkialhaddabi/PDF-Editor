@@ -1,6 +1,7 @@
 import { useReducer } from 'react';
 import type { PageItem, SourceMeta } from '../lib/model';
 import type { Stamp } from '../lib/stamps';
+import type { DocMeta } from '../lib/exportPdf';
 
 /** What undo and redo step through. */
 type Snapshot = { pages: PageItem[]; stamps: Stamp[] };
@@ -11,6 +12,8 @@ export type State = {
   stamps: Stamp[];
   sources: Record<string, SourceMeta>;
   selected: string[];
+  /** Title, author, subject and keywords saved into the file. */
+  meta: DocMeta;
   /** Name used for the saved file, without ".pdf". */
   name: string;
   past: Snapshot[];
@@ -20,16 +23,18 @@ export type State = {
 export type Action =
   | { type: 'addSource'; meta: SourceMeta; pages: PageItem[]; at?: number }
   | { type: 'setPages'; pages: PageItem[]; select?: string[] }
+  | { type: 'addPages'; pages: PageItem[]; name: string }
   | { type: 'setStamps'; stamps: Stamp[]; merge?: boolean }
   | { type: 'select'; ids: string[] }
   | { type: 'rename'; name: string }
+  | { type: 'setMeta'; meta: DocMeta }
   | { type: 'undo' }
   | { type: 'redo' }
   | { type: 'reset' };
 
 const HISTORY_LIMIT = 100;
 
-export const initialState: State = { pages: [], stamps: [], sources: {}, selected: [], name: '', past: [], future: [] };
+export const initialState: State = { pages: [], stamps: [], sources: {}, selected: [], name: '', meta: {}, past: [], future: [] };
 
 const stripPdf = (n: string) => n.replace(/\.pdf$/i, '');
 
@@ -63,6 +68,10 @@ export function reducer(state: State, a: Action): State {
         name: state.name || stripPdf(a.meta.name),
       };
     }
+    case 'addPages': {
+      const next = commit(state, [...state.pages, ...a.pages]);
+      return { ...next, name: state.name || a.name };
+    }
     case 'setPages': {
       const next = commit(state, a.pages);
       return { ...next, selected: a.select ?? prune(state.selected, a.pages) };
@@ -75,6 +84,8 @@ export function reducer(state: State, a: Action): State {
       return { ...state, selected: a.ids };
     case 'rename':
       return { ...state, name: a.name };
+    case 'setMeta':
+      return { ...state, meta: a.meta };
     case 'undo': {
       if (!state.past.length) return state;
       const { pages, stamps } = state.past[state.past.length - 1];

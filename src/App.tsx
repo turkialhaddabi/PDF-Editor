@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Download, FilePlus, Redo2, Undo2, X, LayoutGrid, BookOpen, PencilLine, LayoutTemplate, ChevronDown } from 'lucide-react';
+import { Download, FilePlus, Redo2, Undo2, X, LayoutGrid, BookOpen, PencilLine, LayoutTemplate, ChevronDown, Share } from 'lucide-react';
+import { ExportView } from './components/ExportView';
 import { SaveMenu, loadSaveSettings, storeSaveSettings, type SaveSettings } from './components/SaveMenu';
 import { useStore } from './state/store';
 import { Home } from './components/Home';
@@ -12,14 +13,14 @@ import { StampProvider } from './components/StampLayer';
 import { measureText } from './lib/geometry';
 import { frameOf } from './lib/layout';
 import { textBaseline } from './lib/fontFaces';
-import { getAsset, rasterizeText } from './lib/assets';
+import { addImage, assetInfo, getAsset, rasterizeText } from './lib/assets';
 import * as M from './lib/model';
 import { baseSize, closeAll, getSource, openPdf, OpenError } from './lib/sources';
 import { buildPdf, buildZip, ProtectedFileError } from './lib/exportPdf';
 import { saveFile, safeName } from './lib/download';
 import { formatRanges } from './lib/ranges';
 
-type Tab = 'pages' | 'edit' | 'layout' | 'view';
+type Tab = 'pages' | 'edit' | 'layout' | 'export' | 'view';
 
 /** What every export needs to draw added images and non-Latin text. */
 const exportOpts = {
@@ -30,10 +31,30 @@ const exportOpts = {
 };
 
 const isPdf = (f: File) => f.type === 'application/pdf' || /\.pdf$/i.test(f.name);
+const isImage = (f: File) => f.type.startsWith('image/') || /\.(jpe?g|png|gif|webp|bmp|svg|avif)$/i.test(f.name);
+
+/** A picture on its own A4 page (turned to suit the picture), filling it. */
+async function imagePage(file: File): Promise<M.PageItem> {
+  const asset = await addImage(file);
+  const info = assetInfo(asset)!;
+  const landscape = info.width > info.height;
+  const size = landscape ? { w: 841.89, h: 595.28 } : { w: 595.28, h: 841.89 };
+  const k = Math.min(size.w / info.width, size.h / info.height);
+  const w = info.width * k;
+  const h = info.height * k;
+  return {
+    id: M.newId(),
+    src: null,
+    index: 0,
+    rot: 0,
+    size,
+    annots: [{ id: M.newId('a'), kind: 'image', asset, x: (size.w - w) / 2, y: (size.h - h) / 2, w, h, angle: 0 }],
+  };
+}
 
 export default function App() {
   const [state, dispatch] = useStore();
-  const { pages, selected, sources, name, stamps } = state;
+  const { pages, selected, sources, name, stamps, meta } = state;
   const [tab, setTab] = useState<Tab>('pages');
   const [busy, setBusy] = useState(false);
   const [toast, setToast] = useState<{ msg: string; error?: boolean } | null>(null);
@@ -53,18 +74,29 @@ export default function App() {
   const addFiles = useCallback(
     async (files: File[]) => {
       const pdfs = files.filter(isPdf);
-      const skipped = files.length - pdfs.length;
-      if (skipped) notify(`${skipped} file${skipped === 1 ? ' was' : 's were'} skipped. Only PDFs can be opened for now.`, true);
-      if (!pdfs.length) return;
+      const images = files.filter((f) => !isPdf(f) && isImage(f));
+      const skipped = files.length - pdfs.length - images.length;
+      if (skipped) notify(`${skipped} file${skipped === 1 ? ' was' : 's were'} skipped. Only PDFs and pictures can be opened.`, true);
+      if (!pdfs.length && !images.length) return;
       setBusy(true);
       let added = 0;
-      for (const f of pdfs) {
-        try {
-          const { meta, pages } = await openPdf(f);
-          dispatch({ type: 'addSource', meta, pages });
-          added += pages.length;
-        } catch (e) {
-          notify(e instanceof OpenError ? e.message : `"${f.name}" couldn't be opened.`, true);
+      // Files are added in the order they were chosen.
+      for (const f of files) {
+        if (isPdf(f)) {
+          try {
+            const { meta, pages } = await openPdf(f);
+            dispatch({ type: 'addSource', meta, pages });
+            added += pages.length;
+          } catch (e) {
+            notify(e instanceof OpenError ? e.message : `"${f.name}" couldn't be opened.`, true);
+          }
+        } else if (isImage(f)) {
+          try {
+            dispatch({ type: 'addPages', pages: [await imagePage(f)], name: f.name.replace(/\.[^.]+$/, '') });
+            added++;
+          } catch {
+            notify(`"${f.name}" couldn't be read as a picture.`, true);
+          }
         }
       }
       setBusy(false);
@@ -81,11 +113,26 @@ export default function App() {
     stamps,
     fileName: `${fileName}.pdf`,
     removeHidden: saveSettings.removeHidden,
+    meta,
     finish: { quality: saveSettings.quality, flatten: saveSettings.flatten },
     onSize: (before: number, after: number) => {
       sizes.current = { before, after };
     },
   };
+  // The document as it will be downloaded (without the final size step), for
+  // pictures, text and captures. Kept until something changes.
+  const built = useRef<{ key: unknown[]; bytes: Promise<Uint8Array> } | null>(null);
+  const buildCurrent = useCallback(() => {
+    const key = [pages, stamps, meta, name, saveSettings.removeHidden];
+    const c = built.current;
+    if (c && c.key.every((k, i) => k === key[i])) return c.bytes;
+    const bytes = buildPdf(pages, getSource, { ...exportOpts, stamps, meta, title: name, fileName: `${safeName(name)}.pdf`, removeHidden: saveSettings.removeHidden });
+    built.current = { key, bytes };
+    bytes.catch(() => {
+      if (built.current?.bytes === bytes) built.current = null;
+    });
+    return bytes;
+  }, [pages, stamps, meta, name, saveSettings.removeHidden]);
   const redactions = pages.reduce((n, p) => n + (p.annots ?? []).filter((a) => a.kind === 'redact').length, 0);
 
   const run = useCallback(
@@ -263,6 +310,10 @@ export default function App() {
             <LayoutTemplate size={18} />
             Layout
           </button>
+          <button className={tab === 'export' ? 'on' : ''} onClick={() => setTab('export')} aria-pressed={tab === 'export'} title="Pictures, text, captures and file info">
+            <Share size={18} />
+            Export
+          </button>
           <button className={tab === 'view' ? 'on' : ''} onClick={() => setTab('view')} aria-pressed={tab === 'view'}>
             <BookOpen size={18} />
             View
@@ -277,7 +328,7 @@ export default function App() {
           </button>
           <button className="btn" onClick={() => fileInput.current?.click()} disabled={busy}>
             <FilePlus size={18} />
-            <span className="wide-only">Add PDFs</span>
+            <span className="wide-only">Add files</span>
           </button>
           <div className="save-split">
             <button className="btn primary" onClick={download} disabled={busy}>
@@ -308,7 +359,7 @@ export default function App() {
         <input
           ref={fileInput}
           type="file"
-          accept="application/pdf,.pdf"
+          accept="application/pdf,.pdf,image/*"
           multiple
           hidden
           onChange={(e) => {
@@ -331,11 +382,14 @@ export default function App() {
             notify={notify}
           />
         )}
+        {tab === 'export' && (
+          <ExportView pages={pages} sources={sources} build={buildCurrent} meta={meta} setMeta={(m) => dispatch({ type: 'setMeta', meta: m })} notify={notify} fileName={fileName} />
+        )}
         {tab === 'view' && <Viewer pages={pages} />}
       </StampProvider>
 
       {splitOpen && <SplitDialog pages={pages} selected={selected} onClose={() => setSplitOpen(false)} onSplit={split} />}
-      {dragging && <div className="drop-hint">Drop PDFs to add them at the end</div>}
+      {dragging && <div className="drop-hint">Drop PDFs or pictures to add them at the end</div>}
       {toastEl}
     </div>
   );

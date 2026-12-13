@@ -60,6 +60,20 @@ export async function openPdf(file: File): Promise<{ meta: SourceMeta; pages: Pa
   return { meta, pages };
 }
 
+/** Opens PDF bytes with pdf.js for reading (rendering, text). Call destroy when done. */
+export async function openBytes(bytes: Uint8Array) {
+  const task = pdfjs.getDocument({
+    data: bytes.slice(),
+    cMapUrl: `${assets}cmaps/`,
+    cMapPacked: true,
+    standardFontDataUrl: `${assets}standard_fonts/`,
+    wasmUrl: `${assets}wasm/`,
+    iccUrl: `${assets}iccs/`,
+  });
+  const doc = await task.promise;
+  return { doc, destroy: () => task.destroy() };
+}
+
 export function closeAll() {
   for (const s of sources.values()) s.task.destroy();
   sources.clear();

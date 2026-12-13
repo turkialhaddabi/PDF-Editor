@@ -448,3 +448,31 @@ img { max-width: 100%; }
 .save-menu > .btn.primary { justify-content: center; }
 .find { display: flex; gap: 8px; flex: 1 1 260px; }
 .find input { flex: 1; min-width: 0; height: 36px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: var(--ink); padding: 0 10px; font-size: 15px; }
+
+/* ---------- Export tab ---------- */
+.text-out { width: 100%; height: 260px; resize: vertical; border: 1px solid var(--line); border-radius: 8px; padding: 10px; background: var(--panel); color: var(--ink); font: 13px/1.5 ui-monospace, Menlo, Consolas, monospace; }
+.capture-wrap { position: relative; }
+.capture-layer { position: absolute; inset: 0; cursor: crosshair; touch-action: none; }
+.capture-box { position: absolute; outline: 2px solid var(--accent); background: color-mix(in srgb, var(--accent) 10%, transparent); box-shadow: 0 0 0 100vmax rgb(0 0 0 / 0.25); }
+.capture-wrap .face { overflow: hidden; }
+.shot { max-height: 220px; overflow: auto; border: 1px solid var(--line); border-radius: 8px; background: repeating-conic-gradient(#eee 0 25%, #fff 0 50%) 0 0 / 16px 16px; }
+.shot img { display: block; max-width: 100%; height: auto; }
+.info-sec { display: flex; flex-direction: column; gap: 8px; padding-top: 10px; border-top: 1px solid var(--line); }
+.info-sec h3 { margin: 0; font-size: 14px; overflow-wrap: anywhere; }
+.facts { display: grid; grid-template-columns: 96px 1fr; gap: 6px 12px; margin: 0; font-size: 14px; }
+.facts dt { color: var(--muted); }
+.facts dd { margin: 0; overflow-wrap: anywhere; }
+.font-row { display: flex; flex-direction: column; margin-bottom: 4px; }
+.font-row small { color: var(--muted); font-size: 12px; }
+
+/* Crop and Capture: the panel sits beside the pages, so it never covers what you drag on. */
+.viewer.cropping .stage-body, .viewer.capturing .stage-body { flex-direction: row-reverse; }
+.viewer.cropping .lay-panel, .viewer.capturing .lay-panel {
+  position: relative; top: auto; left: auto !important; flex: none; align-self: flex-start;
+  width: 320px; max-height: calc(100% - 16px); margin: 8px 8px 8px 0;
+}
+.viewer.cropping .scroller, .viewer.capturing .scroller { min-width: 0; }
+@media (max-width: 720px) {
+  .viewer.cropping .stage-body, .viewer.capturing .stage-body { flex-direction: column; }
+  .viewer.cropping .lay-panel, .viewer.capturing .lay-panel { width: auto; max-height: 38vh; margin: 8px 8px 0; align-self: stretch; }
+}
