@@ -51,7 +51,7 @@ Shortcuts: `Ctrl/Cmd+Z` undo, `Ctrl/Cmd+Shift+Z` redo, `Ctrl/Cmd+S` download, `E
 2. ~~Edit and sign: text, images, drawing, highlight, underline, comments, signatures~~
 3. ~~Stamps and layout: watermark, page numbers, file name, date; crop, margins, resize~~
 4. ~~Secure redaction, compression, flattening~~
-5. Export: pages to PNG/JPG, images to PDF, capture an area, extract text, file info
+5. ~~Export: pages to PNG/JPG, images to PDF, capture an area, extract text, file info~~
 6. Compare two PDFs: side by side, overlay, blink
 
 ## Use it
