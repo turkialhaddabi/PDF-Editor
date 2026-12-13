@@ -5,6 +5,8 @@ import * as pdfjs from 'pdfjs-dist';
 import type { PDFDocumentLoadingTask, PDFDocumentProxy } from 'pdfjs-dist';
 import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 import { newId, normAngle, type PageItem, type SourceMeta } from './model';
+import type { Angle, Rect } from './annots';
+import { turn } from './geometry';
 
 pdfjs.GlobalWorkerOptions.workerSrc = workerUrl;
 const assets = `${import.meta.env.BASE_URL}pdfjs/`;
@@ -31,6 +33,8 @@ export async function openPdf(file: File): Promise<{ meta: SourceMeta; pages: Pa
     standardFontDataUrl: `${assets}standard_fonts/`,
     wasmUrl: `${assets}wasm/`,
     iccUrl: `${assets}iccs/`,
+    // Keeps fonts' real names, so "Edit text" can match them.
+    fontExtraProperties: true,
   });
   task.onPassword = () => {
     task.destroy();
@@ -61,6 +65,7 @@ export function closeAll() {
   sources.clear();
   thumbCache.clear();
   textCache.clear();
+  runCache.clear();
 }
 
 /** Page size in points as displayed (after all rotation). */
@@ -145,6 +150,183 @@ export function textBoxes(p: PageItem) {
     textCache.set(key, boxes);
   }
   return boxes;
+}
+
+// ---- Text already on the page, for "Edit text" ----
+
+export type TextRun = {
+  str: string;
+  /** Start of the baseline, base frame (points, y down). */
+  x: number;
+  y: number;
+  /** Direction the text runs, clockwise from left-to-right. */
+  angle: Angle;
+  size: number;
+  width: number;
+  /** The font's name in the file, e.g. "ABCDEF+Calibri-Bold". */
+  fontName: string;
+  serif: boolean;
+  mono: boolean;
+  bold: boolean;
+  italic: boolean;
+  /** Top of the letters above the baseline, and bottom below it, as fractions of the size. */
+  ascent: number;
+  descent: number;
+  /** Area the letters cover, base frame. */
+  box: Rect;
+};
+
+const runCache = new Map<string, Promise<TextRun[]>>();
+
+/** Lines of text on a page, joined from pdf.js's pieces, with their fonts. */
+export function textRuns(p: PageItem): Promise<TextRun[]> {
+  if (p.src === null) return Promise.resolve([]);
+  const key = `${p.src}:${p.index}`;
+  let runs = runCache.get(key);
+  if (!runs) {
+    runs = (async () => {
+      const page = await sources.get(p.src!)!.doc.getPage(p.index + 1);
+      const vp = page.getViewport({ scale: 1 });
+      const content = await page.getTextContent();
+      // Drawing the page loads its fonts, which carry their real names.
+      await page.getOperatorList();
+      const out: TextRun[] = [];
+      let last: TextRun | null = null;
+      for (const item of content.items) {
+        if (!('str' in item)) continue;
+        const t = pdfjs.Util.transform(vp.transform, item.transform);
+        const size = Math.hypot(t[2], t[3]);
+        const len = Math.hypot(t[0], t[1]);
+        if (!size || !len) continue;
+        const dx = t[0] / len;
+        const dy = t[1] / len;
+        // Only text running straight along the page's edges.
+        if (Math.min(Math.abs(dx), Math.abs(dy)) > 0.02) continue;
+        const angle: Angle = Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? 0 : 180) : dy > 0 ? 90 : 270;
+        const width = item.width * (len / Math.hypot(item.transform[0], item.transform[1]) || 1);
+        const style = content.styles[item.fontName];
+        const f = page.commonObjs.has(item.fontName) ? (page.commonObjs.get(item.fontName) as Record<string, unknown>) : {};
+        const ascent = Number.isFinite(style?.ascent) && style.ascent > 0.5 ? style.ascent : 0.9;
+        const descent = Number.isFinite(style?.descent) && style.descent < 0 ? -style.descent : 0.22;
+        const run: TextRun = {
+          str: item.str,
+          x: t[4],
+          y: t[5],
+          angle,
+          size,
+          width,
+          fontName: String(f.name ?? style?.fontFamily ?? ''),
+          serif: f.isSerifFont === true || style?.fontFamily === 'serif',
+          mono: f.isMonospace === true || style?.fontFamily === 'monospace',
+          bold: f.bold === true || f.black === true,
+          italic: f.italic === true,
+          ascent,
+          descent,
+          box: { x: 0, y: 0, w: 0, h: 0 },
+        };
+        if (last && joins(last, run)) {
+          // Continue the same line, putting back a space pdf.js left out.
+          const along = alongOf(last, run);
+          const gap = along - last.width;
+          if (gap > last.size * 0.15 && !/\s$/.test(last.str) && !/^\s/.test(run.str)) last.str += ' ';
+          last.str += run.str;
+          last.width = Math.max(last.width, along + run.width);
+        } else if (run.str.trim()) {
+          out.push(run);
+          last = run;
+        } else {
+          last = null;
+        }
+        if (item.hasEOL) last = null;
+      }
+      for (const r of out) {
+        r.str = r.str.trim();
+        r.box = runBox(r);
+      }
+      return out.filter((r) => r.str);
+    })().catch(() => []);
+    runCache.set(key, runs);
+  }
+  return runs;
+}
+
+/** How far along the first run's line the second one starts. */
+function alongOf(a: TextRun, b: TextRun) {
+  const v = turn(b.x - a.x, b.y - a.y, -a.angle);
+  return v.x;
+}
+
+/** Whether b carries on a's line: same font and size, same baseline, close behind it. */
+function joins(a: TextRun, b: TextRun) {
+  if (a.angle !== b.angle || a.fontName !== b.fontName || Math.abs(a.size - b.size) > 0.3) return false;
+  const v = turn(b.x - a.x, b.y - a.y, -a.angle);
+  return Math.abs(v.y) < a.size * 0.2 && v.x > a.width - a.size * 0.3 && v.x < a.width + a.size * 1.2;
+}
+
+/** The area a run's letters cover, in the base frame. */
+function runBox(r: TextRun): Rect {
+  const pts = [
+    [0, -r.ascent * r.size],
+    [r.width, -r.ascent * r.size],
+    [0, r.descent * r.size],
+    [r.width, r.descent * r.size],
+  ].map(([x, y]) => {
+    const v = turn(x, y, r.angle);
+    return { x: r.x + v.x, y: r.y + v.y };
+  });
+  const xs = pts.map((p) => p.x);
+  const ys = pts.map((p) => p.y);
+  return { x: Math.min(...xs), y: Math.min(...ys), w: Math.max(...xs) - Math.min(...xs), h: Math.max(...ys) - Math.min(...ys) };
+}
+
+/**
+ * Looks at the page around a box and returns its background colour (the most
+ * common colour at the edges) and the colour of the text inside it.
+ */
+export async function sampleColors(p: PageItem, box: Rect): Promise<{ bg: string; fg: string }> {
+  const fallback = { bg: '#ffffff', fg: '#000000' };
+  if (p.src === null) return fallback;
+  const page = await sources.get(p.src)!.doc.getPage(p.index + 1);
+  const scale = 4;
+  const pad = 2;
+  const vp = page.getViewport({ scale });
+  const c = document.createElement('canvas');
+  c.width = Math.max(1, Math.ceil((box.w + pad * 2) * scale));
+  c.height = Math.max(1, Math.ceil((box.h + pad * 2) * scale));
+  await page.render({ canvas: c, viewport: vp, transform: [1, 0, 0, 1, -(box.x - pad) * scale, -(box.y - pad) * scale] }).promise;
+  const { data, width, height } = c.getContext('2d', { willReadFrequently: true })!.getImageData(0, 0, c.width, c.height);
+  const px = (x: number, y: number) => {
+    const i = (y * width + x) * 4;
+    return [data[i], data[i + 1], data[i + 2], data[i + 3]];
+  };
+  // Background: the median of the pixels along the edges.
+  const edge: number[][] = [];
+  for (let x = 0; x < width; x++) edge.push(px(x, 0), px(x, height - 1));
+  for (let y = 0; y < height; y++) edge.push(px(0, y), px(width - 1, y));
+  const median = (k: number) => edge.map((e) => (e[3] < 128 ? 255 : e[k])).sort((a, b) => a - b)[edge.length >> 1];
+  const bg = [median(0), median(1), median(2)];
+  // Text: the pixels least like the background, averaged.
+  const dist = (q: number[]) => Math.abs(q[0] - bg[0]) + Math.abs(q[1] - bg[1]) + Math.abs(q[2] - bg[2]);
+  let max = 0;
+  for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) max = Math.max(max, dist(px(x, y)));
+  let fg = [0, 0, 0];
+  if (max > 60) {
+    const sum = [0, 0, 0];
+    let n = 0;
+    for (let y = 0; y < height; y++)
+      for (let x = 0; x < width; x++) {
+        const q = px(x, y);
+        if (q[3] > 128 && dist(q) >= max * 0.85) {
+          sum[0] += q[0];
+          sum[1] += q[1];
+          sum[2] += q[2];
+          n++;
+        }
+      }
+    fg = sum.map((v) => Math.round(v / n));
+  }
+  const hex = (c: number[]) => `#${c.map((v) => v.toString(16).padStart(2, '0')).join('')}`;
+  return { bg: hex(bg), fg: hex(fg) };
 }
 
 // Thumbnails are cached as object URLs, keyed by page content and rotation,

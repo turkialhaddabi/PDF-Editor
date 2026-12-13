@@ -6,6 +6,7 @@ import { PagesView, type PageOps } from './components/PagesView';
 import { Viewer } from './components/Viewer';
 import { SplitDialog } from './components/SplitDialog';
 import { Editor } from './components/Editor';
+import { textBaseline } from './lib/fontFaces';
 import { getAsset, rasterizeText } from './lib/assets';
 import * as M from './lib/model';
 import { baseSize, closeAll, getSource, openPdf, OpenError } from './lib/sources';
@@ -16,7 +17,7 @@ import { formatRanges } from './lib/ranges';
 type Tab = 'pages' | 'edit' | 'view';
 
 /** What every export needs to draw added images and non-Latin text. */
-const exportOpts = { getAsset, rasterizeText };
+const exportOpts = { getAsset, rasterizeText, baseline: textBaseline };
 
 const isPdf = (f: File) => f.type === 'application/pdf' || /\.pdf$/i.test(f.name);
 

@@ -10,7 +10,8 @@ A free PDF editor that runs entirely in your browser. No account, no fees, no up
 - **Split**: every N pages, by ranges, after selected pages, or one file per page (saved as a .zip).
 - **Save selected pages** as a new PDF.
 - **Edit** what's on the pages:
-  - **Text**: click and type, any size, colour, font, bold. Arabic and other scripts work too.
+  - **Text**: click and type, any size and colour, bold and italic, in 14 fonts: the three built into every PDF reader, look-alikes of Calibri, Cambria and Georgia (Carlito, Caladea, Gelasio), and Roboto, Open Sans, Lato, Montserrat, Merriweather, Lora, Playfair Display and Caveat. Arabic and other scripts work too.
+  - **Edit text**: click a line of the PDF's own text to retype it. The app reads its font, size and colour, hides the old line under a patch in the background colour, and puts the new text exactly on the same baseline. The font is the closest free match, so it's usually indistinguishable but not always identical. The old text is only covered, not removed from the file (secure redaction is planned).
   - **Draw** freehand with a pen of any colour and thickness, and erase strokes with the eraser.
   - **Highlight, underline, strike out**: drag across text; marks snap to the lines.
   - **White-out**: cover something up, then type a correction on top.
@@ -24,7 +25,7 @@ A free PDF editor that runs entirely in your browser. No account, no fees, no up
 Shortcuts: `Ctrl/Cmd+Z` undo, `Ctrl/Cmd+Shift+Z` redo, `Ctrl/Cmd+S` download, `Esc` clear the selection.
 
 - Pages tab: `Ctrl/Cmd+A` select all, `Delete` delete selected pages, `R` / `Shift+R` rotate them.
-- Edit tab: `V` select, `T` text, `D` draw, `E` eraser, `H` highlight, `U` underline, `S` strike out, `W` white-out, `N` comment; `Delete` removes the selected item; arrow keys nudge it (`Shift` for bigger steps).
+- Edit tab: `V` select, `T` text, `R` edit text, `D` draw, `E` eraser, `H` highlight, `U` underline, `S` strike out, `W` white-out, `N` comment; `Delete` removes the selected item; arrow keys nudge it (`Shift` for bigger steps).
 
 ## Planned
 
@@ -69,7 +70,8 @@ Code map:
 - `src/lib/exportPdf.ts`: building PDFs and split .zip files
 - `src/lib/annots.ts`: the things you can add to a page; `src/lib/drawAnnots.ts` writes them into the PDF
 - `src/lib/geometry.ts`: rotation, text measuring and snapping highlights to text lines
-- `src/lib/sources.ts`: opened files, page rendering and thumbnails
+- `src/lib/sources.ts`: opened files, page rendering and thumbnails, and reading the text already on a page
+- `src/lib/fonts.ts`: the fonts and matching a PDF font name to them; `src/lib/fontFaces.ts` loads them in the browser; `src/lib/retype.ts` builds "Edit text" items
 - `src/state/store.ts`: app state with undo and redo
 - `src/components/`: the screens
 
@@ -84,3 +86,5 @@ Code map:
 ## License
 
 [AGPL-3.0](LICENSE). Free to use, change and share; if you publish a changed version, share its source too.
+
+The bundled fonts come from [Fontsource](https://fontsource.org) and are under the SIL Open Font License 1.1, which allows embedding them in PDFs.

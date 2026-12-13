@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   Bold,
+  Italic,
+  TextCursorInput,
   Copy,
   Eraser,
   SquareDashed,
@@ -20,6 +22,8 @@ import {
 import { setAnnots, newId, type PageItem } from '../lib/model';
 import { moved, type Annot, type TextAnnot } from '../lib/annots';
 import { measureText, resizeContent, turn } from '../lib/geometry';
+import { FONTS, GROUP_LABELS, fontDef, type FontGroup } from '../lib/fonts';
+import { loadFont } from '../lib/fontFaces';
 import { addDataUrl, addImage } from '../lib/assets';
 import { EditPage, type EditApi, type Placing, type Style, type TextEdit, type Tool } from './EditPage';
 import { SignatureDialog } from './SignatureDialog';
@@ -34,6 +38,7 @@ type Props = {
 const TOOLS: { id: Tool; label: string; key: string; icon: ReactNode }[] = [
   { id: 'select', label: 'Select', key: 'v', icon: <MousePointer2 size={18} /> },
   { id: 'text', label: 'Text', key: 't', icon: <Type size={18} /> },
+  { id: 'retype', label: 'Edit text', key: 'r', icon: <TextCursorInput size={18} /> },
   { id: 'draw', label: 'Draw', key: 'd', icon: <PenLine size={18} /> },
   { id: 'highlight', label: 'Highlight', key: 'h', icon: <Highlighter size={18} /> },
   { id: 'underline', label: 'Underline', key: 'u', icon: <Underline size={18} /> },
@@ -45,6 +50,7 @@ const TOOLS: { id: Tool; label: string; key: string; icon: ReactNode }[] = [
 const HINTS: Record<Tool, string> = {
   select: 'Click something you added to move, resize or change it.',
   text: 'Click where the text should go, then type. Click a text box to change it.',
+  retype: "Click a line of the PDF's own text to change it. The new text gets a matching font, size and colour.",
   draw: 'Draw with your mouse, finger or pen.',
   erase: 'Drag over drawings or highlights to erase them.',
   highlight: 'Drag across text to highlight it.',
@@ -71,6 +77,7 @@ export function Editor({ pages, setPages, notify }: Props) {
     size: 14,
     font: 'sans',
     bold: false,
+    italic: false,
     inkColor: '#1d4ed8',
     inkWidth: 2,
     highlight: '#ffd400',
@@ -98,6 +105,8 @@ export function Editor({ pages, setPages, notify }: Props) {
   pagesRef.current = pages;
   const editRef = useRef(edit);
   editRef.current = edit;
+  const selectedRef = useRef(selected);
+  selectedRef.current = selected;
 
   const selAnnot = useMemo(() => {
     if (!selected) return null;
@@ -123,6 +132,14 @@ export function Editor({ pages, setPages, notify }: Props) {
     setEdit(null);
     const text = e.annot.text.replace(/\s+$/, '');
     const a = { ...e.annot, text };
+    if (!text && a.cover) {
+      // Clearing replaced text deletes it: the patch stays, as a white-out.
+      const { color, ...r } = a.cover;
+      const cover: Annot = { id: a.id, kind: 'whiteout', ...r, angle: 0, color };
+      setPages(setAnnots(pagesRef.current, e.pageId, (l) => (e.isNew ? [...l, cover] : l.map((x) => (x.id === a.id ? cover : x)))));
+      setSelected(null);
+      return;
+    }
     if (e.isNew) {
       if (text) {
         setPages(setAnnots(pagesRef.current, e.pageId, (l) => [...l, a]));
@@ -198,25 +215,36 @@ export function Editor({ pages, setPages, notify }: Props) {
   /** Applies a style change to the selected item (if any) and remembers it for new ones. */
   function restyle(patch: Partial<Style>) {
     setStyle((s) => ({ ...s, ...patch }));
-    const target = edit ? edit.annot : selAnnot;
-    if (!target) return;
-    let next: Annot = target;
-    if (target.kind === 'text') {
-      const t = {
-        ...target,
-        color: patch.textColor ?? target.color,
-        size: patch.size ?? target.size,
-        font: patch.font ?? target.font,
-        bold: patch.bold ?? target.bold,
-      };
-      const m = measureText(t.text, t.size, t.font, t.bold);
-      next = resizeContent(t, m.w, m.h);
-    } else if (target.kind === 'ink') next = { ...target, color: patch.inkColor ?? target.color, width: patch.inkWidth ?? target.width };
-    else if (target.kind === 'highlight' || target.kind === 'underline' || target.kind === 'strike') next = { ...target, color: patch[target.kind] ?? target.color };
-    else if (target.kind === 'whiteout') next = { ...target, color: patch.whiteout ?? target.color };
-    else if (target.kind === 'note') next = { ...target, color: patch.note ?? target.color };
-    if (edit) setEdit({ ...edit, annot: next as TextAnnot });
-    else if (selected) update(selected.pageId, next);
+    const apply = () => {
+      const e = editRef.current;
+      const sel = selectedRef.current;
+      const target = e ? e.annot : sel ? pagesRef.current.find((p) => p.id === sel.pageId)?.annots?.find((a) => a.id === sel.id) : null;
+      if (!target) return;
+      let next: Annot = target;
+      if (target.kind === 'text') {
+        const t = {
+          ...target,
+          color: patch.textColor ?? target.color,
+          size: patch.size ?? target.size,
+          font: patch.font ?? target.font,
+          bold: patch.bold ?? target.bold,
+          italic: patch.italic ?? target.italic,
+        };
+        const m = measureText(t.text, t.size, t.font, t.bold, t.italic);
+        next = resizeContent(t, m.w, m.h);
+      } else if (target.kind === 'ink') next = { ...target, color: patch.inkColor ?? target.color, width: patch.inkWidth ?? target.width };
+      else if (target.kind === 'highlight' || target.kind === 'underline' || target.kind === 'strike') next = { ...target, color: patch[target.kind] ?? target.color };
+      else if (target.kind === 'whiteout') next = { ...target, color: patch.whiteout ?? target.color };
+      else if (target.kind === 'note') next = { ...target, color: patch.note ?? target.color };
+      if (e) setEdit({ ...e, annot: next as TextAnnot });
+      else if (sel) update(sel.pageId, next);
+    };
+    if (patch.font !== undefined || patch.bold !== undefined || patch.italic !== undefined) {
+      // Text is measured in its font, so wait for the font file first.
+      const t = (editRef.current?.annot ?? selAnnot ?? null) as TextAnnot | null;
+      const font = patch.font ?? t?.font ?? style.font;
+      loadFont(font, { bold: patch.bold ?? t?.bold ?? style.bold, italic: patch.italic ?? t?.italic ?? style.italic }).then(apply);
+    } else apply();
   }
 
   // Keyboard: tool letters, Delete, arrows to nudge, Esc.
@@ -262,7 +290,12 @@ export function Editor({ pages, setPages, notify }: Props) {
   const activeKind = edit ? 'text' : selAnnot?.kind ?? (tool === 'place' ? null : tool);
   const current: Partial<Annot> | null = edit ? edit.annot : selAnnot;
 
-  const hasOptions = !!(edit || selAnnot) || ['text', 'draw', 'erase', 'highlight', 'underline', 'strike', 'whiteout', 'note'].includes(tool);
+  const textCur = current?.kind === 'text' ? (current as TextAnnot) : null;
+  const textFont = textCur?.font ?? style.font;
+  const textBold = textCur?.bold ?? style.bold;
+  const textItalic = !!(textCur ? textCur.italic : style.italic) && fontDef(textFont).italic;
+
+  const hasOptions = !!(edit || selAnnot) || ['text', 'retype', 'draw', 'erase', 'highlight', 'underline', 'strike', 'whiteout', 'note'].includes(tool);
   const showPanel = opts.open && hasOptions;
 
   // Hangs the panel under its tool button, kept inside the page area.
@@ -337,23 +370,42 @@ export function Editor({ pages, setPages, notify }: Props) {
             </label>
             <label className="mini">
               <span className="sr-only">Font</span>
-              <select id="text-font" value={(current as TextAnnot | null)?.font ?? style.font} onChange={(e) => restyle({ font: e.target.value as Style['font'] })}>
-                <option value="sans">Sans</option>
-                <option value="serif">Serif</option>
-                <option value="mono">Mono</option>
+              <select id="text-font" className="font-select" value={textFont} style={{ fontFamily: fontDef(textFont).css }} onChange={(e) => restyle({ font: e.target.value })}>
+                {(Object.keys(GROUP_LABELS) as FontGroup[]).map((g) => (
+                  <optgroup key={g} label={GROUP_LABELS[g]}>
+                    {FONTS.filter((f) => f.group === g).map((f) => (
+                      <option key={f.id} value={f.id} style={{ fontFamily: f.css }}>
+                        {f.label}
+                      </option>
+                    ))}
+                  </optgroup>
+                ))}
               </select>
             </label>
             <button
-              className={`btn icon${((current as TextAnnot | null)?.bold ?? style.bold) ? ' pressed' : ''}`}
-              aria-pressed={(current as TextAnnot | null)?.bold ?? style.bold}
+              className={`btn icon${textBold ? ' pressed' : ''}`}
+              aria-pressed={textBold}
               aria-label="Bold"
+              title="Bold"
               onMouseDown={(e) => e.preventDefault()}
-              onClick={() => restyle({ bold: !((current as TextAnnot | null)?.bold ?? style.bold) })}
+              onClick={() => restyle({ bold: !textBold })}
             >
               <Bold size={18} />
             </button>
+            <button
+              className={`btn icon${textItalic ? ' pressed' : ''}`}
+              aria-pressed={textItalic}
+              aria-label="Italic"
+              title={fontDef(textFont).italic ? 'Italic' : 'This font has no italics'}
+              disabled={!fontDef(textFont).italic}
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => restyle({ italic: !textItalic })}
+            >
+              <Italic size={18} />
+            </button>
           </>
         )}
+        {activeKind === 'retype' && !current && <span className="hint">Click a line of text in the PDF to change it. Its font, size and colour are matched.</span>}
         {activeKind === 'draw' || activeKind === 'erase' || activeKind === 'ink' ? (
           <>
             {!selAnnot && (

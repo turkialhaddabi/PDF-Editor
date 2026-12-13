@@ -3,17 +3,19 @@ import { canResize, moved, unionRect, type Annot, type ImageAnnot, type InkAnnot
 import { newId, type PageItem } from '../lib/model';
 import { markRects, measureText, normRect, placeContent, resizeContent, turn, uprightAngle } from '../lib/geometry';
 import { assetInfo } from '../lib/assets';
-import { textBoxes } from '../lib/sources';
-import { AnnotBox, Content, textStyle } from './AnnotLayer';
+import { textBoxes, textRuns, type TextRun } from '../lib/sources';
+import { textFromRun } from '../lib/retype';
+import { AnnotBox, Content, Cover, textStyle } from './AnnotLayer';
 import { PageFace } from './PageFace';
 
-export type Tool = 'select' | 'text' | 'draw' | 'erase' | 'highlight' | 'underline' | 'strike' | 'whiteout' | 'note' | 'place';
+export type Tool = 'select' | 'text' | 'retype' | 'draw' | 'erase' | 'highlight' | 'underline' | 'strike' | 'whiteout' | 'note' | 'place';
 
 export type Style = {
   textColor: string;
   size: number;
   font: TextAnnot['font'];
   bold: boolean;
+  italic: boolean;
   inkColor: string;
   inkWidth: number;
   highlight: string;
@@ -113,6 +115,9 @@ function Layer({ page, scale: s, base, api, editing, draft, setDraft, setErased 
       case 'select':
         api.select(page.id, null);
         return;
+      case 'retype':
+        if (editing) api.finishEdit();
+        return;
       case 'text': {
         e.preventDefault();
         if (editing) {
@@ -120,8 +125,8 @@ function Layer({ page, scale: s, base, api, editing, draft, setDraft, setErased 
           return;
         }
         const size = style.size;
-        const m = measureText('', size, style.font, style.bold);
-        const blank: TextAnnot = { id: newId('a'), kind: 'text', x: 0, y: 0, w: 0, h: 0, angle, text: '', size, color: style.textColor, font: style.font, bold: style.bold };
+        const m = measureText('', size, style.font, style.bold, style.italic);
+        const blank: TextAnnot = { id: newId('a'), kind: 'text', x: 0, y: 0, w: 0, h: 0, angle, text: '', size, color: style.textColor, font: style.font, bold: style.bold, italic: style.italic };
         // The click marks the middle of the first line.
         const off = turn(0, -0.6 * size, angle);
         api.startEdit({ pageId: page.id, annot: placeContent(blank, { x: p.x + off.x, y: p.y + off.y }, m.w, m.h), isNew: true });
@@ -286,7 +291,7 @@ function Layer({ page, scale: s, base, api, editing, draft, setDraft, setErased 
   /** Starts moving or resizing an existing item. */
   function onItemDown(e: React.PointerEvent, a: Annot, mode: 'move' | 'resize') {
     if (e.button !== 0) return;
-    if (tool === 'text' && a.kind === 'text') {
+    if ((tool === 'text' || tool === 'retype') && a.kind === 'text') {
       e.stopPropagation();
       e.preventDefault();
       api.startEdit({ pageId: page.id, annot: a, isNew: false });
@@ -300,7 +305,43 @@ function Layer({ page, scale: s, base, api, editing, draft, setDraft, setErased 
   }
 
   const shown = annots.map((a) => (draft?.id === a.id ? draft : a));
-  const interactive = tool === 'select' || tool === 'text';
+  const interactive = tool === 'select' || tool === 'text' || tool === 'retype';
+
+  // "Edit text": the lines of text in the PDF that can be picked.
+  const [runs, setRuns] = useState<TextRun[]>([]);
+  const [busy, setBusy] = useState<TextRun | null>(null);
+  useEffect(() => {
+    if (tool !== 'retype') return;
+    let live = true;
+    textRuns(page).then((r) => live && setRuns(r));
+    return () => {
+      live = false;
+    };
+  }, [tool, page.src, page.index]);
+  const covers: Rect[] = annots.flatMap((a) => (a.kind === 'text' && a.cover ? [a.cover] : a.kind === 'whiteout' ? [a] : []));
+  if (editing?.annot.cover) covers.push(editing.annot.cover);
+  const pickable =
+    tool === 'retype'
+      ? runs.filter((r) => {
+          const cx = r.box.x + r.box.w / 2;
+          const cy = r.box.y + r.box.h / 2;
+          return !covers.some((c) => cx > c.x && cx < c.x + c.w && cy > c.y && cy < c.y + c.h);
+        })
+      : [];
+
+  async function retype(e: React.PointerEvent, run: TextRun) {
+    if (e.button !== 0) return;
+    e.stopPropagation();
+    e.preventDefault();
+    if (editing) api.finishEdit();
+    setBusy(run);
+    try {
+      const a = await textFromRun(page, run);
+      api.startEdit({ pageId: page.id, annot: a, isNew: true });
+    } finally {
+      setBusy(null);
+    }
+  }
 
   return (
     <div
@@ -313,9 +354,19 @@ function Layer({ page, scale: s, base, api, editing, draft, setDraft, setErased 
     >
       {draft && <AnnotBox a={draft} scale={s} />}
 
+      {pickable.map((r, i) => (
+        <div
+          key={i}
+          className={`run${busy === r ? ' busy' : ''}`}
+          style={{ left: r.box.x * s, top: r.box.y * s, width: r.box.w * s, height: r.box.h * s }}
+          title="Click to edit this text"
+          onPointerDown={(e) => retype(e, r)}
+        />
+      ))}
+
       {interactive &&
         shown.map((a) =>
-          tool === 'text' && a.kind !== 'text' ? null : (
+          tool !== 'select' && a.kind !== 'text' ? null : (
             <div
               key={a.id}
               className={`hit${a.id === selectedId ? ' selected' : ''}`}
@@ -363,7 +414,7 @@ function resized(a: Annot, dx: number, dy: number): Annot {
   const f = Math.max(8 / Math.min(a.w, a.h), Math.max((a.w + dx) / a.w, (a.h + dy) / a.h));
   if (a.kind === 'text') {
     const size = Math.min(300, Math.max(4, Math.round(a.size * f * 10) / 10));
-    const m = measureText(a.text, size, a.font, a.bold);
+    const m = measureText(a.text, size, a.font, a.bold, a.italic);
     const w = a.angle % 180 ? m.h : m.w;
     const h = a.angle % 180 ? m.w : m.h;
     return { ...a, size, w, h };
@@ -392,11 +443,13 @@ function TextEditor({ edit, scale: s, api }: { edit: TextEdit; scale: number; ap
 
   const onInput = () => {
     const text = ref.current!.innerText.replace(/\n$/, '');
-    const m = measureText(text, a.size, a.font, a.bold);
+    const m = measureText(text, a.size, a.font, a.bold, a.italic);
     api.changeEdit(resizeContent({ ...a, text }, m.w, m.h));
   };
 
   return (
+    <>
+    {edit.isNew && a.cover && <Cover c={a.cover} scale={s} />}
     <div className="annot k-text editing" style={{ left: a.x * s, top: a.y * s, width: a.w * s, height: a.h * s }}>
       <Content
         a={a}
@@ -427,5 +480,6 @@ function TextEditor({ edit, scale: s, api }: { edit: TextEdit; scale: number; ap
         }
       />
     </div>
+    </>
   );
 }

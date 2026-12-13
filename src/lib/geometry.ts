@@ -1,6 +1,7 @@
 // Small geometry helpers for annotations in the base frame (points, y down).
 
-import { FONT_CSS, LINE_HEIGHT, contentSize, unionRect, type Angle, type Annot, type FontName, type Rect } from './annots';
+import { LINE_HEIGHT, contentSize, unionRect, type Angle, type Annot, type FontName, type Rect } from './annots';
+import { cssFont } from './fonts';
 
 /** Turns a vector clockwise by a multiple of 90° (screen coordinates, y down). */
 export function turn(x: number, y: number, deg: number) {
@@ -49,9 +50,9 @@ export function placeContent<T extends Annot>(a: T, anchor: { x: number; y: numb
 let measureCtx: CanvasRenderingContext2D | null = null;
 
 /** Size of a block of text in points, laid out like the editor shows it. */
-export function measureText(text: string, size: number, font: FontName, bold: boolean) {
+export function measureText(text: string, size: number, font: FontName, bold: boolean, italic = false) {
   measureCtx ??= document.createElement('canvas').getContext('2d')!;
-  measureCtx.font = `${bold ? 'bold ' : ''}${size}px ${FONT_CSS[font]}`;
+  measureCtx.font = cssFont(font, { bold, italic }, size);
   const lines = text.split('\n');
   const widest = Math.max(...lines.map((l) => measureCtx!.measureText(l).width));
   return { w: Math.max(widest, size * 0.6) + size * 0.15, h: lines.length * LINE_HEIGHT * size };

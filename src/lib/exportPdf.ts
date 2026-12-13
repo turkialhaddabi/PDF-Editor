@@ -39,19 +39,23 @@ export type BuildOptions = {
   /** Image bytes for image and signature annotations. */
   getAsset?: DrawContext['getAsset'];
   rasterizeText?: DrawContext['rasterizeText'];
+  baseline?: DrawContext['baseline'];
+  loadFont?: DrawContext['loadFont'];
 };
 
 export async function buildPdf(pages: PageItem[], getSource: SourceBytes, opts: BuildOptions = {}): Promise<Uint8Array> {
   const load = opts.load ?? sourceLoader(getSource);
   const out = await PDFDocument.create();
-  const ctx = newDrawContext(
-    out,
-    opts.getAsset ??
+  const ctx = newDrawContext(out, {
+    getAsset:
+      opts.getAsset ??
       (() => {
         throw new Error('No images available');
       }),
-    opts.rasterizeText,
-  );
+    rasterizeText: opts.rasterizeText,
+    baseline: opts.baseline,
+    loadFont: opts.loadFont,
+  });
   if (opts.title) out.setTitle(opts.title);
   out.setProducer('PDF Editor (runs in your browser)');
 

@@ -18,7 +18,8 @@ type Base = Rect & {
   angle: Angle;
 };
 
-export type FontName = 'sans' | 'serif' | 'mono';
+/** A font id from fonts.ts ('sans', 'serif', 'carlito', ...). */
+export type FontName = string;
 
 export type TextAnnot = Base & {
   kind: 'text';
@@ -27,6 +28,13 @@ export type TextAnnot = Base & {
   color: string;
   font: FontName;
   bold: boolean;
+  italic?: boolean;
+  /**
+   * For text that replaces text already in the PDF: a patch in the page's
+   * background colour hiding the original, in absolute base coordinates. It
+   * stays put when the new text is moved, and goes when the text is deleted.
+   */
+  cover?: Rect & { color: string };
 };
 
 export type InkAnnot = Base & {
@@ -57,19 +65,17 @@ export type Annot = TextAnnot | InkAnnot | MarkAnnot | ShapeAnnot | NoteAnnot | 
 
 export const NOTE_SIZE = 22;
 
-export const FONT_CSS: Record<FontName, string> = {
-  sans: 'Helvetica, Arial, "Liberation Sans", sans-serif',
-  serif: '"Times New Roman", Times, "Liberation Serif", serif',
-  mono: '"Courier New", Courier, "Liberation Mono", monospace',
-};
+export const LINE_HEIGHT = 1.2;
 
 /**
  * Where the first baseline sits below the top of a line box, as a fraction of
- * the font size, for CSS line-height 1.2 with these fonts. Used so text lands
- * in the PDF where it was on screen.
+ * the font size, for CSS line-height 1.2, from a font's ascent and descent
+ * (as fractions of the size). The browser lays text out the same way.
  */
-export const BASELINE: Record<FontName, number> = { sans: 0.947, serif: 0.938, mono: 0.867 };
-export const LINE_HEIGHT = 1.2;
+export const baselineFrom = (ascent: number, descent: number) => (LINE_HEIGHT - (ascent + Math.abs(descent))) / 2 + ascent;
+
+/** Measured baselines of the built-in fonts' usual stand-ins, for when nothing better is known. */
+export const BASELINE: Record<string, number> = { sans: 0.947, serif: 0.938, mono: 0.867 };
 
 export const isRtl = (s: string) => /[֐-ࣿיִ-﷿ﹰ-ﻼ]/.test(s);
 

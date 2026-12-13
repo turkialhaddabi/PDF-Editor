@@ -13,23 +13,14 @@ import {
   PDFHexString,
   PDFImage,
   PDFPage,
-  StandardFonts,
   concatTransformationMatrix,
   popGraphicsState,
   pushGraphicsState,
   rgb,
   setLineJoin,
 } from 'pdf-lib';
-import {
-  BASELINE,
-  LINE_HEIGHT,
-  contentSize,
-  hexToRgb,
-  strokePath,
-  type Annot,
-  type FontName,
-  type TextAnnot,
-} from './annots';
+import { BASELINE, LINE_HEIGHT, baselineFrom, contentSize, hexToRgb, strokePath, type Annot, type TextAnnot } from './annots';
+import { fontUrl, italicOf, stdFont } from './fonts';
 
 export type Matrix = [number, number, number, number, number, number];
 
@@ -68,27 +59,55 @@ export type Asset = { bytes: Uint8Array; type: 'png' | 'jpg' };
 export type DrawContext = {
   doc: PDFDocument;
   getAsset: (id: string) => Asset;
-  /** Renders text the standard PDF fonts can't write (e.g. Arabic) as a PNG. */
+  /** Renders text the PDF's fonts can't write (e.g. Arabic) as a PNG. */
   rasterizeText?: (a: TextAnnot) => Promise<Uint8Array>;
-  fonts: Map<string, PDFFont>;
+  /** Where the browser put the first baseline (fraction of the size), so the PDF matches the screen. */
+  baseline?: (a: TextAnnot) => Promise<number>;
+  /** Reads a shipped font file. */
+  loadFont?: (url: string) => Promise<Uint8Array>;
+  fonts: Map<string, Promise<Font>>;
   images: Map<string, PDFImage>;
 };
 
-export function newDrawContext(doc: PDFDocument, getAsset: DrawContext['getAsset'], rasterizeText?: DrawContext['rasterizeText']): DrawContext {
-  return { doc, getAsset, rasterizeText, fonts: new Map(), images: new Map() };
+export type DrawOptions = Pick<DrawContext, 'getAsset' | 'rasterizeText' | 'baseline' | 'loadFont'>;
+
+export function newDrawContext(doc: PDFDocument, o: DrawOptions): DrawContext {
+  return { doc, ...o, fonts: new Map(), images: new Map() };
 }
 
-const FONT_FILES: Record<FontName, [StandardFonts, StandardFonts]> = {
-  sans: [StandardFonts.Helvetica, StandardFonts.HelveticaBold],
-  serif: [StandardFonts.TimesRoman, StandardFonts.TimesRomanBold],
-  mono: [StandardFonts.Courier, StandardFonts.CourierBold],
-};
+/** An embedded font, what it can write, and its baseline from its own metrics. */
+type Font = { pdf: PDFFont; has: (ch: number) => boolean; baseline?: number };
 
-async function font(ctx: DrawContext, name: FontName, bold: boolean) {
-  const key = `${name}${bold}`;
+const fetchBytes = async (url: string) => new Uint8Array(await (await fetch(url)).arrayBuffer());
+
+function font(ctx: DrawContext, a: TextAnnot): Promise<Font> {
+  const v = { bold: a.bold, italic: italicOf(a.font, a.italic) };
+  const key = `${a.font}:${v.bold}:${v.italic}`;
   let f = ctx.fonts.get(key);
   if (!f) {
-    f = await ctx.doc.embedFont(FONT_FILES[name][bold ? 1 : 0]);
+    f = (async (): Promise<Font> => {
+      const url = fontUrl(a.font, v);
+      if (url) {
+        const bytes = await (ctx.loadFont ?? fetchBytes)(url);
+        const fontkit = (await import('@pdf-lib/fontkit')).default;
+        ctx.doc.registerFontkit(fontkit);
+        const fk = fontkit.create(bytes);
+        const pdf = await ctx.doc.embedFont(bytes, { subset: true });
+        return { pdf, has: (ch) => fk.hasGlyphForCodePoint(ch), baseline: baselineFrom(fk.ascent / fk.unitsPerEm, fk.descent / fk.unitsPerEm) };
+      }
+      const pdf = await ctx.doc.embedFont(stdFont(a.font, v) ?? stdFont('sans', v)!);
+      return {
+        pdf,
+        has: (ch) => {
+          try {
+            pdf.encodeText(String.fromCodePoint(ch));
+            return true;
+          } catch {
+            return false;
+          }
+        },
+      };
+    })();
     ctx.fonts.set(key, f);
   }
   return f;
@@ -119,6 +138,13 @@ export async function drawAnnots(page: PDFPage, annots: Annot[], ctx: DrawContex
   const up = (y: number) => H - y;
 
   page.pushOperators(pushGraphicsState(), concatTransformationMatrix(...m), setLineJoin(LineJoinStyle.Round));
+
+  // Patches hiding replaced text go under everything else.
+  for (const a of annots) {
+    if (a.kind !== 'text' || !a.cover) continue;
+    const c = a.cover;
+    page.drawRectangle({ x: c.x, y: up(c.y + c.h), width: c.w, height: c.h, color: color(c.color) });
+  }
 
   for (const a of annots) {
     if (a.kind === 'note') continue; // real PDF comments, added below
@@ -205,27 +231,21 @@ async function drawOne(page: PDFPage, a: Annot, c: { w: number; h: number }, ctx
 }
 
 async function drawText(page: PDFPage, a: TextAnnot, c: { w: number; h: number }, ctx: DrawContext) {
-  const f = await font(ctx, a.font, a.bold);
-  let encodable = true;
-  try {
-    f.encodeText(a.text.replace(/\n/g, ''));
-  } catch {
-    encodable = false;
-  }
+  const f = await font(ctx, a);
+  const encodable = [...a.text.replace(/\n/g, '')].every((ch) => f.has(ch.codePointAt(0)!));
   if (!encodable) {
-    // Characters outside the standard PDF fonts (Arabic, Chinese, emoji...):
-    // place a sharp picture of the text instead.
+    // Characters the font doesn't have (Arabic, Chinese, emoji...): place a
+    // sharp picture of the text instead.
     if (!ctx.rasterizeText) return;
     const png = await ctx.rasterizeText(a);
     const img = await image(ctx, `text:${a.id}:${Math.random()}`, png, 'png');
     page.drawImage(img, { x: 0, y: 0, width: c.w, height: c.h });
     return;
   }
-  const lines = a.text.split('\n');
-  lines.forEach((line, i) => {
+  const first = ctx.baseline ? await ctx.baseline(a) : f.baseline ?? BASELINE[a.font] ?? 0.95;
+  a.text.split('\n').forEach((line, i) => {
     if (!line) return;
-    const baseline = (i * LINE_HEIGHT + BASELINE[a.font]) * a.size;
-    page.drawText(line, { x: 0, y: c.h - baseline, size: a.size, font: f, color: color(a.color) });
+    const baseline = (i * LINE_HEIGHT + first) * a.size;
+    page.drawText(line, { x: 0, y: c.h - baseline, size: a.size, font: f.pdf, color: color(a.color) });
   });
 }
-

@@ -1,7 +1,9 @@
 // Images placed on pages (pictures, signatures), kept in memory by id.
 
 import { newId } from './model';
-import { BASELINE, FONT_CSS, LINE_HEIGHT, contentSize, isRtl, type TextAnnot } from './annots';
+import { LINE_HEIGHT, contentSize, isRtl, type TextAnnot } from './annots';
+import { cssFont } from './fonts';
+import { textBaseline } from './fontFaces';
 import type { Asset } from './drawAnnots';
 
 type Stored = Asset & { url: string; width: number; height: number };
@@ -71,15 +73,16 @@ export async function rasterizeText(a: TextAnnot): Promise<Uint8Array> {
   const c = document.createElement('canvas');
   c.width = Math.max(1, Math.ceil(w * scale));
   c.height = Math.max(1, Math.ceil(h * scale));
+  const baseline = await textBaseline(a);
   const ctx = c.getContext('2d')!;
   ctx.scale(scale, scale);
   ctx.fillStyle = a.color;
-  ctx.font = `${a.bold ? 'bold ' : ''}${a.size}px ${FONT_CSS[a.font]}`;
+  ctx.font = cssFont(a.font, a, a.size);
   a.text.split('\n').forEach((line, i) => {
     const rtl = isRtl(line);
     ctx.direction = rtl ? 'rtl' : 'ltr';
     ctx.textAlign = rtl ? 'right' : 'left';
-    ctx.fillText(line, rtl ? w : 0, (i * LINE_HEIGHT + BASELINE[a.font]) * a.size);
+    ctx.fillText(line, rtl ? w : 0, (i * LINE_HEIGHT + baseline) * a.size);
   });
   const blob = await new Promise<Blob | null>((r) => c.toBlob(r, 'image/png'));
   return new Uint8Array(await blob!.arrayBuffer());

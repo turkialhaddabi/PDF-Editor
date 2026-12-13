@@ -1,17 +1,24 @@
 import { memo, type CSSProperties, type ReactNode } from 'react';
 import { MessageSquareText } from 'lucide-react';
-import { FONT_CSS, LINE_HEIGHT, contentSize, strokePath, type Annot } from '../lib/annots';
+import { LINE_HEIGHT, contentSize, strokePath, type Annot, type Rect } from '../lib/annots';
 import { assetInfo } from '../lib/assets';
+import { fontDef, italicOf } from '../lib/fonts';
 
 /** Draws annotations (read-only) in the page's base frame at the given scale. */
 export const AnnotLayer = memo(function AnnotLayer({ annots, scale, hide }: { annots: Annot[]; scale: number; hide?: Set<string> }) {
   if (!annots.length) return null;
   return (
     <div className="annots">
+      {annots.map((a) => (a.kind === 'text' && a.cover ? <Cover key={`c-${a.id}`} c={a.cover} scale={scale} /> : null))}
       {annots.map((a) => (hide?.has(a.id) ? null : <AnnotBox key={a.id} a={a} scale={scale} />))}
     </div>
   );
 });
+
+/** The patch hiding text that a text item replaces. */
+export function Cover({ c, scale: s }: { c: Rect & { color: string }; scale: number }) {
+  return <div className="cover" style={{ left: c.x * s, top: c.y * s, width: c.w * s, height: c.h * s, background: c.color }} />;
+}
 
 /** Position of an annotation's box in the base frame. */
 export const boxStyle = (a: Annot, s: number): CSSProperties => ({
@@ -91,9 +98,10 @@ export function Content({ a, scale: s, editor }: { a: Annot; scale: number; edit
 }
 
 export const textStyle = (a: Extract<Annot, { kind: 'text' }>, s: number): CSSProperties => ({
-  fontFamily: FONT_CSS[a.font],
+  fontFamily: fontDef(a.font).css,
   fontSize: a.size * s,
   fontWeight: a.bold ? 700 : 400,
+  fontStyle: italicOf(a.font, a.italic) ? 'italic' : 'normal',
   lineHeight: LINE_HEIGHT,
   color: a.color,
 });
