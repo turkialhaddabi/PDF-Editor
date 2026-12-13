@@ -184,7 +184,13 @@ img { max-width: 100%; }
 /* ---------- A page with its additions ---------- */
 .face { position: relative; background: #fff; overflow: hidden; }
 .face-base { position: absolute; left: 50%; top: 50%; transform-origin: 50% 50%; }
+.face-base { background: #fff; }
+.face-clip { position: absolute; overflow: hidden; }
+.face-content { position: absolute; }
 .face-page { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+.stamps { position: absolute; inset: 0; pointer-events: none; overflow: hidden; }
+.stamp { position: absolute; white-space: pre; transform-origin: 50% 50%; line-height: 0; }
+.stamp img, .stamp > span { display: block; }
 .blank-wait { background: #fff; }
 .annots { position: absolute; inset: 0; pointer-events: none; }
 .cover { position: absolute; pointer-events: none; }
@@ -365,3 +371,58 @@ img { max-width: 100%; }
 }
 
 .font-select { max-width: 13rem; }
+
+/* ---------- Layout tab ---------- */
+.tool.has { position: relative; }
+.tool.has::after { content: ''; position: absolute; top: 5px; right: 14px; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); }
+.lay-panel {
+  width: min(430px, calc(100% - 16px)); max-height: calc(100% - 16px); overflow: auto;
+  flex-direction: column; align-items: stretch; gap: 12px; padding: 14px 16px 16px;
+}
+.lay-panel .opts-close { position: absolute; top: 8px; right: 8px; }
+.panel-head { display: flex; align-items: center; gap: 12px; padding-right: 36px; min-height: 32px; }
+.panel-head h2 { margin: 0; font-size: 16px; flex: 1; }
+.btn.small { height: 32px; padding: 0 10px; font-size: 14px; }
+.lay-panel .hint { margin: 0; }
+.lay-panel .row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.lay-panel .row.top { align-items: flex-start; gap: 16px; }
+.lay-panel .row.labelled > span:first-child { width: 72px; font-weight: 600; font-size: 14px; }
+.lay-panel select, .lay-panel input[type='text'], .lay-panel input:not([type]), .lay-panel input[type='number'], .lay-panel input[type='date'] {
+  height: 36px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: var(--ink); padding: 0 8px; font-size: 15px; min-width: 0;
+}
+.lay-panel input[type='number'] { width: 64px; }
+.lay-panel .font-select { flex: 1 1 120px; max-width: none; width: 0; }
+.fields { display: flex; flex-direction: column; gap: 12px; }
+.field { display: flex; align-items: center; gap: 10px; font-size: 14px; }
+.field > span:first-child { width: 86px; flex: none; color: var(--muted); }
+.field > input:not([type='range']), .field > select { flex: 1; }
+.field input[type='range'] { flex: 1; min-width: 80px; accent-color: var(--accent); }
+.field output { width: 40px; text-align: right; font-variant-numeric: tabular-nums; font-size: 13px; color: var(--muted); }
+.with-unit { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); font-size: 14px; }
+.choices { display: flex; flex-wrap: wrap; gap: 8px; }
+.tokens { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: -4px; }
+.chip { height: 28px; padding: 0 10px; border: 1px solid var(--line); border-radius: 999px; background: var(--panel); color: var(--ink); font-size: 13px; cursor: pointer; }
+.chip:hover { border-color: var(--accent); color: var(--accent); }
+.sliders { flex: 1; display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.sliders .field > span:first-child { width: 76px; }
+.pos-grid { display: grid; grid-template-columns: repeat(3, 26px); gap: 4px; padding: 6px; border: 1px solid var(--line); border-radius: 8px; flex: none; }
+.pos-grid button { width: 26px; height: 26px; display: grid; place-items: center; padding: 0; border: 0; border-radius: 5px; background: var(--panel); cursor: pointer; }
+.pos-grid button i { width: 8px; height: 8px; border-radius: 2px; background: color-mix(in srgb, var(--ink) 30%, transparent); }
+.pos-grid button.on { background: var(--accent-soft); }
+.pos-grid button.on i { background: var(--accent); }
+.stamp-card { border: 1px solid var(--line); border-radius: 10px; }
+.stamp-card.open { padding-bottom: 12px; }
+.stamp-card .fields { padding: 0 12px; }
+.stamp-card-head { display: flex; align-items: center; gap: 4px; padding: 2px 4px; }
+.stamp-card-title { flex: 1; display: flex; align-items: center; gap: 8px; min-width: 0; height: 40px; padding: 0 8px; border: 0; background: none; color: var(--ink); font-size: 15px; cursor: pointer; text-align: left; }
+.stamp-card-title span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.crop-layer { position: absolute; inset: 0; cursor: crosshair; touch-action: none; }
+.crop-rect { position: absolute; outline: 2px solid var(--accent); box-shadow: 0 0 0 100vmax rgb(0 0 0 / 0.45); cursor: move; }
+.crop-h { position: absolute; width: 14px; height: 14px; border: 2px solid var(--accent); background: #fff; border-radius: 3px; }
+.h-nw { left: -8px; top: -8px; cursor: nwse-resize; }
+.h-ne { right: -8px; top: -8px; cursor: nesw-resize; }
+.h-sw { left: -8px; bottom: -8px; cursor: nesw-resize; }
+.h-se { right: -8px; bottom: -8px; cursor: nwse-resize; }
+@media (max-width: 720px) {
+  .lay-panel { left: 8px !important; right: 8px; width: auto; }
+}

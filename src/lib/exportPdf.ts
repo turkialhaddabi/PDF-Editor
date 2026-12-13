@@ -6,7 +6,9 @@ import { PDFDocument, degrees, EncryptedPDFError } from 'pdf-lib';
 import { zipSync } from 'fflate';
 import type { PageItem } from './model';
 import { normAngle } from './model';
-import { drawAnnots, newDrawContext, type DrawContext } from './drawAnnots';
+import { drawAnnots, drawStamps, newDrawContext, type DrawContext, type StampOnPage } from './drawAnnots';
+import { applyLayout } from './layoutPdf';
+import { fillText, stampPlan, type Stamp } from './stamps';
 
 export class ProtectedFileError extends Error {
   constructor(public fileName: string) {
@@ -41,6 +43,11 @@ export type BuildOptions = {
   rasterizeText?: DrawContext['rasterizeText'];
   baseline?: DrawContext['baseline'];
   loadFont?: DrawContext['loadFont'];
+  measure?: DrawContext['measure'];
+  /** Watermarks, page numbers and other stamps; numbered within this file. */
+  stamps?: Stamp[];
+  /** File name for the {file} stamp. */
+  fileName?: string;
 };
 
 export async function buildPdf(pages: PageItem[], getSource: SourceBytes, opts: BuildOptions = {}): Promise<Uint8Array> {
@@ -55,24 +62,30 @@ export async function buildPdf(pages: PageItem[], getSource: SourceBytes, opts: 
     rasterizeText: opts.rasterizeText,
     baseline: opts.baseline,
     loadFont: opts.loadFont,
+    measure: opts.measure,
   });
+  const plans = (opts.stamps ?? []).map((s) => ({ s, plan: stampPlan(s, pages.length, opts.fileName ?? opts.title ?? '') }));
+  const stampsFor = (i: number): StampOnPage[] =>
+    plans.flatMap(({ s, plan }) => (plan[i] ? [{ stamp: s, text: s.kind === 'text' ? fillText(s, plan[i]!) : '' }] : []));
   if (opts.title) out.setTitle(opts.title);
   out.setProducer('PDF Editor (runs in your browser)');
 
-  for (const p of pages) {
+  for (const [i, p] of pages.entries()) {
+    let page;
     if (p.src === null) {
       const size = p.size ?? { w: 595.28, h: 841.89 };
-      const blank = out.addPage([size.w, size.h]);
-      await drawAnnots(blank, p.annots ?? [], ctx, 0, { x: 0, y: 0, width: size.w, height: size.h });
-      blank.setRotation(degrees(normAngle(p.rot)));
-      continue;
+      page = out.addPage([size.w, size.h]);
+    } else {
+      const src = await load(p.src);
+      const [copied] = await out.copyPages(src, [p.index]);
+      page = out.addPage(copied);
     }
-    const src = await load(p.src);
-    const [copied] = await out.copyPages(src, [p.index]);
-    const page = out.addPage(copied);
-    const own = page.getRotation().angle;
+    const own = normAngle(page.getRotation().angle);
     await drawAnnots(page, p.annots ?? [], ctx, own, page.getCropBox());
-    page.setRotation(degrees(normAngle(own + p.rot)));
+    const box = applyLayout(out, page, own, page.getCropBox(), p.layout);
+    const total = normAngle(own + p.rot);
+    await drawStamps(page, stampsFor(i), ctx, total, box);
+    page.setRotation(degrees(total));
   }
   return out.save();
 }

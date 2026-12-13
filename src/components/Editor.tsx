@@ -22,12 +22,14 @@ import {
 import { setAnnots, newId, type PageItem } from '../lib/model';
 import { moved, type Annot, type TextAnnot } from '../lib/annots';
 import { measureText, resizeContent, turn } from '../lib/geometry';
-import { FONTS, GROUP_LABELS, fontDef, type FontGroup } from '../lib/fonts';
+import { fontDef } from '../lib/fonts';
 import { loadFont } from '../lib/fontFaces';
 import { addDataUrl, addImage } from '../lib/assets';
 import { EditPage, type EditApi, type Placing, type Style, type TextEdit, type Tool } from './EditPage';
 import { SignatureDialog } from './SignatureDialog';
 import { Viewer } from './Viewer';
+import { Swatches } from './Swatches';
+import { FontSelect } from './FontSelect';
 
 type Props = {
   pages: PageItem[];
@@ -370,17 +372,7 @@ export function Editor({ pages, setPages, notify }: Props) {
             </label>
             <label className="mini">
               <span className="sr-only">Font</span>
-              <select id="text-font" className="font-select" value={textFont} style={{ fontFamily: fontDef(textFont).css }} onChange={(e) => restyle({ font: e.target.value })}>
-                {(Object.keys(GROUP_LABELS) as FontGroup[]).map((g) => (
-                  <optgroup key={g} label={GROUP_LABELS[g]}>
-                    {FONTS.filter((f) => f.group === g).map((f) => (
-                      <option key={f.id} value={f.id} style={{ fontFamily: f.css }}>
-                        {f.label}
-                      </option>
-                    ))}
-                  </optgroup>
-                ))}
-              </select>
+              <FontSelect id="text-font" value={textFont} onChange={(font) => restyle({ font })} />
             </label>
             <button
               className={`btn icon${textBold ? ' pressed' : ''}`}
@@ -523,27 +515,3 @@ export function Editor({ pages, setPages, notify }: Props) {
     </>
   );
 }
-
-function Swatches({ colors, value, onPick, label }: { colors: string[]; value: string; onPick: (c: string) => void; label: string }) {
-  const custom = !colors.includes(value.toLowerCase());
-  return (
-    <div className="swatches" role="group" aria-label={label}>
-      {colors.map((c) => (
-        <button
-          key={c}
-          className={`swatch${value.toLowerCase() === c ? ' on' : ''}`}
-          style={{ background: c }}
-          aria-label={c}
-          aria-pressed={value.toLowerCase() === c}
-          onMouseDown={(e) => e.preventDefault()}
-          onClick={() => onPick(c)}
-        />
-      ))}
-      <label className={`swatch custom${custom ? ' on' : ''}`} title="Other colour" style={custom ? { background: value } : undefined}>
-        <span className="sr-only">Other colour</span>
-        <input type="color" value={value} onChange={(e) => onPick(e.target.value)} />
-      </label>
-    </div>
-  );
-}
-

@@ -100,7 +100,8 @@ export async function renderInto(
   cssWidth: number,
   signal?: { cancelled: boolean },
 ): Promise<void> {
-  const dpr = Math.min(window.devicePixelRatio || 1, 3);
+  // Very zoomed-in pages (e.g. a small crop) are capped so the canvas stays a sane size.
+  const dpr = Math.max(0.5, Math.min(window.devicePixelRatio || 1, 3, 6000 / cssWidth));
   if (p.src === null) {
     const { w, h } = p.size!;
     canvas.width = Math.round(cssWidth * dpr);
@@ -327,6 +328,43 @@ export async function sampleColors(p: PageItem, box: Rect): Promise<{ bg: string
   }
   const hex = (c: number[]) => `#${c.map((v) => v.toString(16).padStart(2, '0')).join('')}`;
   return { bg: hex(bg), fg: hex(fg) };
+}
+
+/**
+ * The part of a page that has something on it (not white), with a little
+ * room around it, in base coordinates. Null for an empty page.
+ */
+export async function contentBox(p: PageItem, pad = 8): Promise<Rect | null> {
+  if (p.src === null) return null;
+  const page = await sources.get(p.src)!.doc.getPage(p.index + 1);
+  const scale = 1.5;
+  const vp = page.getViewport({ scale });
+  const c = document.createElement('canvas');
+  c.width = Math.ceil(vp.width);
+  c.height = Math.ceil(vp.height);
+  await page.render({ canvas: c, viewport: vp }).promise;
+  const { data, width, height } = c.getContext('2d', { willReadFrequently: true })!.getImageData(0, 0, c.width, c.height);
+  let x0 = width;
+  let y0 = height;
+  let x1 = -1;
+  let y1 = -1;
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const i = (y * width + x) * 4;
+      if (data[i] < 235 || data[i + 1] < 235 || data[i + 2] < 235) {
+        if (x < x0) x0 = x;
+        if (x > x1) x1 = x;
+        if (y < y0) y0 = y;
+        if (y > y1) y1 = y;
+      }
+    }
+  }
+  if (x1 < 0) return null;
+  const W = vp.width / scale;
+  const H = vp.height / scale;
+  const x = Math.max(0, x0 / scale - pad);
+  const y = Math.max(0, y0 / scale - pad);
+  return { x, y, w: Math.min(W, (x1 + 1) / scale + pad) - x, h: Math.min(H, (y1 + 1) / scale + pad) - y };
 }
 
 // Thumbnails are cached as object URLs, keyed by page content and rotation,

@@ -1,9 +1,11 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { PageItem } from '../lib/model';
+import { frameOf } from '../lib/layout';
 import { baseSize, renderInto, thumbnail } from '../lib/sources';
 import { AnnotLayer } from './AnnotLayer';
+import { StampLayer } from './StampLayer';
 
-/** Base size in points (the page as the file shows it, before the user's rotation). */
+/** Base size in points (the page as the file shows it, before the user's rotation and layout). */
 export function useBaseSize(page: PageItem) {
   const [size, setSize] = useState<{ w: number; h: number } | null>(page.size ?? null);
   useEffect(() => {
@@ -14,6 +16,13 @@ export function useBaseSize(page: PageItem) {
     };
   }, [page.src, page.index, page.size?.w, page.size?.h]);
   return size;
+}
+
+/** The page's base size and how its layout frames it on its sheet. */
+export function useFrame(page: PageItem) {
+  const base = useBaseSize(page);
+  const frame = useMemo(() => (base ? frameOf(base, page.layout) : null), [base, page.layout]);
+  return { base, frame };
 }
 
 export const displaySize = (base: { w: number; h: number }, rot: number) => (rot % 180 ? { w: base.h, h: base.w } : base);
@@ -30,15 +39,18 @@ type Props = {
   children?: (scale: number, base: { w: number; h: number }) => ReactNode;
   /** Hide these annotations (they are being edited in `children`). */
   hide?: Set<string>;
+  /** Leave out watermarks and page numbers. */
+  noStamps?: boolean;
   label?: string;
 };
 
 /**
- * A page with its annotations. The page is drawn in its base orientation and
- * the whole stack is turned with CSS, so annotations always turn with it.
+ * A page with its annotations and stamps. The page is drawn in its base
+ * orientation, cropped and placed on its sheet, and the whole stack is turned
+ * with CSS, so annotations always turn with it. Stamps sit on top, upright.
  */
-export function PageFace({ page, width, mode, lazy = true, children, hide, label }: Props) {
-  const base = useBaseSize(page);
+export function PageFace({ page, width, mode, lazy = true, children, hide, noStamps, label }: Props) {
+  const { base, frame } = useFrame(page);
   const box = useRef<HTMLDivElement>(null);
   const [near, setNear] = useState(!lazy);
 
@@ -50,25 +62,32 @@ export function PageFace({ page, width, mode, lazy = true, children, hide, label
   }, [lazy]);
 
   const rot = page.rot;
-  const disp = base ? displaySize(base, rot) : { w: 1, h: 1.414 };
+  const sheet = frame ? { w: frame.W, h: frame.H } : null;
+  const disp = sheet ? displaySize(sheet, rot) : { w: 1, h: 1.414 };
   const scale = width / disp.w;
   const height = Math.round(disp.h * scale);
-  const bw = base ? base.w * scale : width;
-  const bh = base ? base.h * scale : height;
 
   return (
     <div ref={box} className="face" style={{ width, height }} aria-label={label}>
-      {base && (
+      {base && frame && (
         <div
           className="face-base"
-          style={{ width: bw, height: bh, transform: `translate(-50%, -50%) rotate(${rot}deg)` }}
+          style={{ width: frame.W * scale, height: frame.H * scale, transform: `translate(-50%, -50%) rotate(${rot}deg)` }}
           data-rot={rot}
         >
-          {near && (mode === 'canvas' ? <PageCanvas page={page} width={bw} /> : <PageImage page={page} />)}
-          <AnnotLayer annots={page.annots ?? []} scale={scale} hide={hide} />
-          {children?.(scale, base)}
+          <div className="face-clip" style={{ left: frame.ox * scale, top: frame.oy * scale, width: frame.C.w * frame.s * scale, height: frame.C.h * frame.s * scale }}>
+            <div
+              className="face-content"
+              style={{ left: -frame.C.x * frame.s * scale, top: -frame.C.y * frame.s * scale, width: base.w * frame.s * scale, height: base.h * frame.s * scale }}
+            >
+              {near && (mode === 'canvas' ? <PageCanvas page={page} width={base.w * frame.s * scale} /> : <PageImage page={page} />)}
+              <AnnotLayer annots={page.annots ?? []} scale={frame.s * scale} hide={hide} />
+              {children?.(frame.s * scale, base)}
+            </div>
+          </div>
         </div>
       )}
+      {sheet && !noStamps && <StampLayer pageId={page.id} w={disp.w} h={disp.h} scale={scale} />}
     </div>
   );
 }

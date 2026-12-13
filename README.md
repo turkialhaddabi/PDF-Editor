@@ -19,6 +19,13 @@ A free PDF editor that runs entirely in your browser. No account, no fees, no up
   - **Images**: add a picture or logo, move and resize it.
   - **Signatures**: draw, type or upload one (the white background can be removed). Saved signatures stay on your device for next time.
   - Everything stays movable, resizable and deletable until you download.
+- **Layout**:
+  - **Watermark**: text or an image (such as a logo), any size, colour, angle and opacity, on all pages or a range.
+  - **Page numbers**: `1`, `Page 1`, `Page 1 of 12`, `1 / 12` or your own wording, in any of nine positions; skip the first page or start from any number.
+  - **Text stamps**: the file name, the date (in several formats) or any text, with page numbers mixed in if you like.
+  - **Crop**: drag a box on a page, adjust it, copy it to every page, or trim white edges automatically. Nothing is cut away, so a crop can always be removed.
+  - **Page size and margins**: put pages on A4, Letter, Legal, A3 or A5 (scaled to fit and centred) and add margins, for all pages or one.
+  - Text stays real text and links keep working. Everything previews live and can be undone.
 - **View**: read the document with page thumbnails and zoom.
 - **Undo and redo** for every change.
 
@@ -31,7 +38,7 @@ Shortcuts: `Ctrl/Cmd+Z` undo, `Ctrl/Cmd+Shift+Z` redo, `Ctrl/Cmd+S` download, `E
 
 1. ~~Workspace, viewer and page tools~~
 2. ~~Edit and sign: text, images, drawing, highlight, underline, comments, signatures~~
-3. Stamps and layout: watermark, page numbers, file name, date; crop, margins, resize
+3. ~~Stamps and layout: watermark, page numbers, file name, date; crop, margins, resize~~
 4. Secure redaction, compression, flattening
 5. Export: pages to PNG/JPG, images to PDF, capture an area, extract text, file info
 6. Compare two PDFs: side by side, overlay, blink
@@ -71,6 +78,8 @@ Code map:
 - `src/lib/annots.ts`: the things you can add to a page; `src/lib/drawAnnots.ts` writes them into the PDF
 - `src/lib/geometry.ts`: rotation, text measuring and snapping highlights to text lines
 - `src/lib/sources.ts`: opened files, page rendering and thumbnails, and reading the text already on a page
+- `src/lib/layout.ts`: crop, margins and paper size of a page; `src/lib/layoutPdf.ts` applies them when saving
+- `src/lib/stamps.ts`: watermarks, page numbers and text stamps; `src/components/LayoutView.tsx` is the Layout tab
 - `src/lib/fonts.ts`: the fonts and matching a PDF font name to them; `src/lib/fontFaces.ts` loads them in the browser; `src/lib/retype.ts` builds "Edit text" items
 - `src/state/store.ts`: app state with undo and redo
 - `src/components/`: the screens

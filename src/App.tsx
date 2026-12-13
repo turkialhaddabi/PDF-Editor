@@ -1,11 +1,15 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Download, FilePlus, Redo2, Undo2, X, LayoutGrid, BookOpen, PencilLine } from 'lucide-react';
+import { Download, FilePlus, Redo2, Undo2, X, LayoutGrid, BookOpen, PencilLine, LayoutTemplate } from 'lucide-react';
 import { useStore } from './state/store';
 import { Home } from './components/Home';
 import { PagesView, type PageOps } from './components/PagesView';
 import { Viewer } from './components/Viewer';
 import { SplitDialog } from './components/SplitDialog';
 import { Editor } from './components/Editor';
+import { LayoutView } from './components/LayoutView';
+import { StampProvider } from './components/StampLayer';
+import { measureText } from './lib/geometry';
+import { frameOf } from './lib/layout';
 import { textBaseline } from './lib/fontFaces';
 import { getAsset, rasterizeText } from './lib/assets';
 import * as M from './lib/model';
@@ -14,16 +18,21 @@ import { buildPdf, buildZip, ProtectedFileError } from './lib/exportPdf';
 import { saveFile, safeName } from './lib/download';
 import { formatRanges } from './lib/ranges';
 
-type Tab = 'pages' | 'edit' | 'view';
+type Tab = 'pages' | 'edit' | 'layout' | 'view';
 
 /** What every export needs to draw added images and non-Latin text. */
-const exportOpts = { getAsset, rasterizeText, baseline: textBaseline };
+const exportOpts = {
+  getAsset,
+  rasterizeText,
+  baseline: textBaseline,
+  measure: (a: { text: string; size: number; font: string; bold: boolean; italic?: boolean }) => measureText(a.text, a.size, a.font, a.bold, a.italic).w - a.size * 0.15,
+};
 
 const isPdf = (f: File) => f.type === 'application/pdf' || /\.pdf$/i.test(f.name);
 
 export default function App() {
   const [state, dispatch] = useStore();
-  const { pages, selected, sources, name } = state;
+  const { pages, selected, sources, name, stamps } = state;
   const [tab, setTab] = useState<Tab>('pages');
   const [busy, setBusy] = useState(false);
   const [toast, setToast] = useState<{ msg: string; error?: boolean } | null>(null);
@@ -62,6 +71,8 @@ export default function App() {
   );
 
   const fileName = safeName(name);
+  /** Options for every save: images, fonts, and the stamps with the file name they show. */
+  const saveOpts = { ...exportOpts, stamps, fileName: `${fileName}.pdf` };
 
   const run = useCallback(
     async (job: () => Promise<void>) => {
@@ -80,7 +91,7 @@ export default function App() {
 
   const download = () =>
     run(async () => {
-      saveFile(await buildPdf(pages, getSource, { ...exportOpts, title: name }), `${fileName}.pdf`);
+      saveFile(await buildPdf(pages, getSource, { ...saveOpts, title: name }), `${fileName}.pdf`);
     });
 
   const ops: PageOps = useMemo(() => {
@@ -105,7 +116,11 @@ export default function App() {
       moveToEdge: (ids, edge) => set(M.moveToEdge(pages, new Set(ids), edge)),
       insertBlank: async (afterId) => {
         const ref = pages.find((p) => p.id === afterId) ?? pages.at(-1);
-        const size = ref ? await baseSize(ref) : { w: 595.28, h: 841.89 };
+        let size = { w: 595.28, h: 841.89 };
+        if (ref) {
+          const f = frameOf(await baseSize(ref), ref.layout);
+          size = { w: f.W, h: f.H };
+        }
         const blank: M.PageItem = { id: M.newId(), src: null, index: 0, rot: ref?.rot ?? 0, size };
         set(M.insertAfter(pages, afterId, blank), [blank.id]);
       },
@@ -113,11 +128,11 @@ export default function App() {
         run(async () => {
           const chosen = pages.filter((p) => ids.includes(p.id));
           const numbers = chosen.map((p) => pages.indexOf(p));
-          saveFile(await buildPdf(chosen, getSource, { ...exportOpts, title: name }), `${fileName} (pages ${formatRanges(numbers)}).pdf`);
+          saveFile(await buildPdf(chosen, getSource, { ...saveOpts, title: name }), `${fileName} (pages ${formatRanges(numbers)}).pdf`);
         }),
       openSplit: () => setSplitOpen(true),
     };
-  }, [pages, dispatch, notify, run, name, fileName]);
+  }, [pages, dispatch, notify, run, name, fileName, stamps]);
 
   const split = async (groups: number[][]) => {
     const files = groups.map((g) => ({
@@ -125,8 +140,8 @@ export default function App() {
       pages: g.map((i) => pages[i]),
     }));
     await run(async () => {
-      if (files.length === 1) saveFile(await buildPdf(files[0].pages, getSource, exportOpts), files[0].name);
-      else saveFile(await buildZip(files, getSource, exportOpts), `${fileName} (split).zip`, 'application/zip');
+      if (files.length === 1) saveFile(await buildPdf(files[0].pages, getSource, saveOpts), files[0].name);
+      else saveFile(await buildZip(files, getSource, saveOpts), `${fileName} (split).zip`, 'application/zip');
     });
   };
 
@@ -224,6 +239,10 @@ export default function App() {
             <PencilLine size={18} />
             Edit
           </button>
+          <button className={tab === 'layout' ? 'on' : ''} onClick={() => setTab('layout')} aria-pressed={tab === 'layout'} title="Watermark, page numbers, stamps, crop and page size">
+            <LayoutTemplate size={18} />
+            Layout
+          </button>
           <button className={tab === 'view' ? 'on' : ''} onClick={() => setTab('view')} aria-pressed={tab === 'view'}>
             <BookOpen size={18} />
             View
@@ -261,9 +280,21 @@ export default function App() {
         />
       </header>
 
-      {tab === 'pages' && <PagesView pages={pages} sources={sources} selected={selected} ops={ops} />}
-      {tab === 'edit' && <Editor pages={pages} setPages={(next) => dispatch({ type: 'setPages', pages: next })} notify={notify} />}
-      {tab === 'view' && <Viewer pages={pages} />}
+      <StampProvider stamps={stamps} pages={pages} file={`${fileName}.pdf`}>
+        {tab === 'pages' && <PagesView pages={pages} sources={sources} selected={selected} ops={ops} />}
+        {tab === 'edit' && <Editor pages={pages} setPages={(next) => dispatch({ type: 'setPages', pages: next })} notify={notify} />}
+        {tab === 'layout' && (
+          <LayoutView
+            pages={pages}
+            stamps={stamps}
+            file={`${fileName}.pdf`}
+            setPages={(next) => dispatch({ type: 'setPages', pages: next })}
+            setStamps={(next, merge) => dispatch({ type: 'setStamps', stamps: next, merge })}
+            notify={notify}
+          />
+        )}
+        {tab === 'view' && <Viewer pages={pages} />}
+      </StampProvider>
 
       {splitOpen && <SplitDialog pages={pages} selected={selected} onClose={() => setSplitOpen(false)} onSplit={split} />}
       {dragging && <div className="drop-hint">Drop PDFs to add them at the end</div>}

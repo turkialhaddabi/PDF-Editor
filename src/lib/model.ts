@@ -1,4 +1,5 @@
 import type { Annot } from './annots';
+import type { PageLayout } from './layout';
 
 // The document being edited is a list of pages. Each page points at a page in
 // one of the opened source files (or is a blank page), plus the rotation the
@@ -17,6 +18,8 @@ export type PageItem = {
   size?: { w: number; h: number };
   /** Text, drawings, highlights and so on added to the page. */
   annots?: Annot[];
+  /** Crop, margins and paper size. */
+  layout?: PageLayout;
 };
 
 export type SourceMeta = {
@@ -86,4 +89,9 @@ export function insertAfter(pages: PageItem[], afterId: string | null, item: Pag
 /** Replaces one page's annotations. */
 export function setAnnots(pages: PageItem[], pageId: string, fn: (a: Annot[]) => Annot[]): PageItem[] {
   return pages.map((p) => (p.id === pageId ? { ...p, annots: fn(p.annots ?? []) } : p));
+}
+
+/** Sets the layout of the chosen pages (all when ids is null). */
+export function setLayout(pages: PageItem[], ids: Set<string> | null, fn: (l: PageLayout, p: PageItem) => PageLayout | undefined): PageItem[] {
+  return pages.map((p) => (!ids || ids.has(p.id) ? { ...p, layout: fn(p.layout ?? {}, p) } : p));
 }

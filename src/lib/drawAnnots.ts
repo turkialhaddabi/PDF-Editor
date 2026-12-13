@@ -21,6 +21,7 @@ import {
 } from 'pdf-lib';
 import { BASELINE, LINE_HEIGHT, baselineFrom, contentSize, hexToRgb, strokePath, type Annot, type TextAnnot } from './annots';
 import { fontUrl, italicOf, stdFont } from './fonts';
+import { boxSize, stampCenter, type Stamp } from './stamps';
 
 export type Matrix = [number, number, number, number, number, number];
 
@@ -65,11 +66,13 @@ export type DrawContext = {
   baseline?: (a: TextAnnot) => Promise<number>;
   /** Reads a shipped font file. */
   loadFont?: (url: string) => Promise<Uint8Array>;
+  /** Width of a line of text in points as the browser draws it (for text drawn as a picture). */
+  measure?: (a: TextAnnot) => number;
   fonts: Map<string, Promise<Font>>;
   images: Map<string, PDFImage>;
 };
 
-export type DrawOptions = Pick<DrawContext, 'getAsset' | 'rasterizeText' | 'baseline' | 'loadFont'>;
+export type DrawOptions = Pick<DrawContext, 'getAsset' | 'rasterizeText' | 'baseline' | 'loadFont' | 'measure'>;
 
 export function newDrawContext(doc: PDFDocument, o: DrawOptions): DrawContext {
   return { doc, ...o, fonts: new Map(), images: new Map() };
@@ -230,22 +233,65 @@ async function drawOne(page: PDFPage, a: Annot, c: { w: number; h: number }, ctx
   }
 }
 
-async function drawText(page: PDFPage, a: TextAnnot, c: { w: number; h: number }, ctx: DrawContext) {
+const canWrite = (f: Font, text: string) => [...text.replace(/\n/g, '')].every((ch) => f.has(ch.codePointAt(0)!));
+
+async function drawText(page: PDFPage, a: TextAnnot, c: { w: number; h: number }, ctx: DrawContext, opacity = 1) {
   const f = await font(ctx, a);
-  const encodable = [...a.text.replace(/\n/g, '')].every((ch) => f.has(ch.codePointAt(0)!));
+  const encodable = canWrite(f, a.text);
   if (!encodable) {
     // Characters the font doesn't have (Arabic, Chinese, emoji...): place a
     // sharp picture of the text instead.
     if (!ctx.rasterizeText) return;
     const png = await ctx.rasterizeText(a);
     const img = await image(ctx, `text:${a.id}:${Math.random()}`, png, 'png');
-    page.drawImage(img, { x: 0, y: 0, width: c.w, height: c.h });
+    page.drawImage(img, { x: 0, y: 0, width: c.w, height: c.h, opacity });
     return;
   }
   const first = ctx.baseline ? await ctx.baseline(a) : f.baseline ?? BASELINE[a.font] ?? 0.95;
   a.text.split('\n').forEach((line, i) => {
     if (!line) return;
     const baseline = (i * LINE_HEIGHT + first) * a.size;
-    page.drawText(line, { x: 0, y: c.h - baseline, size: a.size, font: f.pdf, color: color(a.color) });
+    page.drawText(line, { x: 0, y: c.h - baseline, size: a.size, font: f.pdf, color: color(a.color), opacity });
   });
+}
+
+/** A stamp and the text it shows on one page. */
+export type StampOnPage = { stamp: Stamp; text: string };
+
+/**
+ * Draws stamps on a page as it is shown: `rotation` is the page's final
+ * /Rotate (its own plus the user's) and `box` its final crop box.
+ */
+export async function drawStamps(page: PDFPage, list: StampOnPage[], ctx: DrawContext, rotation: number, box: CropBox) {
+  if (!list.length) return;
+  const m = baseToUser(rotation, box);
+  const { w: W, h: H } = baseSizeOf(rotation, box);
+  page.pushOperators(pushGraphicsState(), concatTransformationMatrix(...m));
+  for (const { stamp: s, text } of list) {
+    let w: number;
+    let h: number;
+    let draw: (c: { w: number; h: number }) => Promise<void>;
+    if (s.kind === 'image') {
+      if (!s.asset) continue;
+      const img = await image(ctx, s.asset);
+      ({ w, h } = boxSize(s, 0, img.height / img.width, W));
+      draw = async (c) => page.drawImage(img, { x: 0, y: 0, width: c.w, height: c.h, opacity: s.opacity });
+    } else {
+      if (!text.trim()) continue;
+      const a: TextAnnot = { id: s.id, kind: 'text', x: 0, y: 0, w: 0, h: 0, angle: 0, text, size: s.size, color: s.color, font: s.font, bold: s.bold, italic: s.italic };
+      const f = await font(ctx, a);
+      const tw = canWrite(f, text) ? f.pdf.widthOfTextAtSize(text, s.size) : ctx.measure?.(a) ?? text.length * s.size * 0.55;
+      ({ w, h } = boxSize(s, tw));
+      draw = (c) => drawText(page, { ...a, w: c.w, h: c.h }, c, ctx, s.opacity);
+    }
+    const c = stampCenter(s, W, H, w, h);
+    const rad = (s.angle * Math.PI) / 180;
+    const cos = Math.cos(rad);
+    const sin = Math.sin(rad);
+    const cy = H - c.y;
+    page.pushOperators(pushGraphicsState(), concatTransformationMatrix(cos, sin, -sin, cos, c.x - (cos * w) / 2 + (sin * h) / 2, cy - (sin * w) / 2 - (cos * h) / 2));
+    await draw({ w, h });
+    page.pushOperators(popGraphicsState());
+  }
+  page.pushOperators(popGraphicsState());
 }

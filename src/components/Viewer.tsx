@@ -15,10 +15,12 @@ type Props = {
   /** Draws one page; defaults to a plain read-only page. */
   renderPage?: (page: PageItem, index: number, width: number) => ReactNode;
   className?: string;
+  /** Told which page fills most of the view. */
+  onCurrent?: (index: number) => void;
 };
 
 /** Pages scrolling in the middle, thumbnails on the side, zoom on top. */
-export function Viewer({ pages, toolbar, overlay, renderPage, className = '' }: Props) {
+export function Viewer({ pages, toolbar, overlay, renderPage, className = '', onCurrent }: Props) {
   const scroller = useRef<HTMLDivElement>(null);
   const [fitWidth, setFitWidth] = useState(800);
   const [zoom, setZoom] = useState(1);
@@ -51,6 +53,8 @@ export function Viewer({ pages, toolbar, overlay, renderPage, className = '' }: 
     el.querySelectorAll('.vpage').forEach((p) => io.observe(p));
     return () => io.disconnect();
   }, [pages.length]);
+
+  useEffect(() => onCurrent?.(current), [current]);
 
   const goTo = (i: number) => {
     const target = scroller.current?.querySelector<HTMLElement>(`.vpage[data-i="${i}"]`);

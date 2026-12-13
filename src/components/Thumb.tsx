@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import type { PageItem } from '../lib/model';
-import { PageFace, displaySize, useBaseSize } from './PageFace';
+import { PageFace, displaySize, useFrame } from './PageFace';
 
 /**
  * A page thumbnail (with its annotations) fitted into a 3:4 box. It renders
@@ -9,7 +9,7 @@ import { PageFace, displaySize, useBaseSize } from './PageFace';
 export function Thumb({ page, width = 150 }: { page: PageItem; width?: number }) {
   const ref = useRef<HTMLDivElement>(null);
   const [boxW, setBoxW] = useState(width);
-  const base = useBaseSize(page);
+  const { frame } = useFrame(page);
 
   useEffect(() => {
     const el = ref.current;
@@ -20,7 +20,7 @@ export function Thumb({ page, width = 150 }: { page: PageItem; width?: number })
   }, []);
 
   const boxH = (boxW * 4) / 3;
-  const d = base ? displaySize(base, page.rot) : null;
+  const d = frame ? displaySize({ w: frame.W, h: frame.H }, page.rot) : null;
   const w = d ? Math.floor(Math.min(boxW, (boxH * d.w) / d.h)) : 0;
 
   return (
