@@ -34,6 +34,11 @@ A free PDF editor that runs entirely in your browser. No account, no fees, no up
   - **Capture**: drag a box on a page to get a sharp PNG of just that part, to copy or download.
   - **File info**: page sizes, and for each file its PDF version, fonts (and whether they're included), pictures, form fields, bookmarks and dates. Set the title, author, subject and keywords saved into the file.
 - **View**: read the document with page thumbnails and zoom.
+- **Compare** (the Compare button in View): pick any two of the files you opened, your document with its changes, or another PDF.
+  - **Side by side**, with every page marked Different or Same.
+  - **Overlay**: one on top of the other, with a slider, and changed parts shown in red.
+  - **Blink**: flips between the two so changes jump out.
+  - **Text**: words taken out are struck through in red, words added are green.
 - **Download options** (the arrow next to Download):
   - **File size**: original quality, smaller, or smallest. Large pictures are shrunk and re-saved as JPEG; the toast says how much smaller the file got.
   - **Flatten**: fill-in fields and comments become part of the page so they can't be changed.
@@ -52,7 +57,7 @@ Shortcuts: `Ctrl/Cmd+Z` undo, `Ctrl/Cmd+Shift+Z` redo, `Ctrl/Cmd+S` download, `E
 3. ~~Stamps and layout: watermark, page numbers, file name, date; crop, margins, resize~~
 4. ~~Secure redaction, compression, flattening~~
 5. ~~Export: pages to PNG/JPG, images to PDF, capture an area, extract text, file info~~
-6. Compare two PDFs: side by side, overlay, blink
+6. ~~Compare two PDFs: side by side, overlay, blink~~
 
 ## Use it
 
@@ -93,6 +98,7 @@ Code map:
 - `src/lib/stamps.ts`: watermarks, page numbers and text stamps; `src/components/LayoutView.tsx` is the Layout tab
 - `src/lib/secure.ts`: redaction, finding text, flattening and compression with MuPDF (WebAssembly, loaded only when needed)
 - `src/lib/exporters.ts`: pages to pictures, text, captures; `src/lib/fileInfo.ts`: file facts; `src/components/ExportView.tsx` is the Export tab
+- `src/lib/compare.ts`: word and pixel differences; `src/components/CompareView.tsx` is the Compare screen
 - `src/lib/fonts.ts`: the fonts and matching a PDF font name to them; `src/lib/fontFaces.ts` loads them in the browser; `src/lib/retype.ts` builds "Edit text" items
 - `src/state/store.ts`: app state with undo and redo
 - `src/components/`: the screens

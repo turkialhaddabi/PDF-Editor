@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Download, FilePlus, Redo2, Undo2, X, LayoutGrid, BookOpen, PencilLine, LayoutTemplate, ChevronDown, Share } from 'lucide-react';
+import { Download, FilePlus, Redo2, Undo2, X, LayoutGrid, BookOpen, PencilLine, LayoutTemplate, ChevronDown, Share, GitCompare } from 'lucide-react';
 import { ExportView } from './components/ExportView';
+import { CompareView } from './components/CompareView';
 import { SaveMenu, loadSaveSettings, storeSaveSettings, type SaveSettings } from './components/SaveMenu';
 import { useStore } from './state/store';
 import { Home } from './components/Home';
@@ -59,6 +60,7 @@ export default function App() {
   const [busy, setBusy] = useState(false);
   const [toast, setToast] = useState<{ msg: string; error?: boolean } | null>(null);
   const [splitOpen, setSplitOpen] = useState(false);
+  const [comparing, setComparing] = useState(false);
   const [saveMenu, setSaveMenu] = useState(false);
   const [saveSettings, setSaveSettings] = useState<SaveSettings>(loadSaveSettings);
   const [dragging, setDragging] = useState(false);
@@ -385,7 +387,22 @@ export default function App() {
         {tab === 'export' && (
           <ExportView pages={pages} sources={sources} build={buildCurrent} meta={meta} setMeta={(m) => dispatch({ type: 'setMeta', meta: m })} notify={notify} fileName={fileName} />
         )}
-        {tab === 'view' && <Viewer pages={pages} />}
+        {tab === 'view' &&
+          (comparing ? (
+            <CompareView sources={sources} build={buildCurrent} notify={notify} onClose={() => setComparing(false)} />
+          ) : (
+            <Viewer
+              pages={pages}
+              toolbar={
+                <div className="tools" role="toolbar" aria-label="View tools">
+                  <button className="tool" title="Compare two versions: side by side, overlay, blink or text" onClick={() => setComparing(true)}>
+                    <GitCompare size={18} />
+                    <span>Compare</span>
+                  </button>
+                </div>
+              }
+            />
+          ))}
       </StampProvider>
 
       {splitOpen && <SplitDialog pages={pages} selected={selected} onClose={() => setSplitOpen(false)} onSplit={split} />}

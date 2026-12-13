@@ -65,25 +65,63 @@ export async function captureArea(bytes: Uint8Array, pageIndex: number, f: Rect,
   }
 }
 
-/** The text of each page, in reading order as the file stores it. */
+/** The text of each page, in the order it reads on the page. */
 export async function pdfText(bytes: Uint8Array): Promise<string[]> {
   const { doc, destroy } = await openBytes(bytes);
   try {
     const out: string[] = [];
     for (let i = 1; i <= doc.numPages; i++) {
-      const content = await (await doc.getPage(i)).getTextContent();
-      let s = '';
-      for (const item of content.items) {
-        if (!('str' in item)) continue;
-        s += item.str;
-        if (item.hasEOL) s += '\n';
-      }
-      out.push(s.replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim());
+      const page = await doc.getPage(i);
+      out.push(readingOrder(await page.getTextContent(), page.getViewport({ scale: 1 }).transform));
     }
     return out;
   } finally {
     destroy();
   }
+}
+
+type TextBits = { items: unknown[] };
+type Bit = { str: string; x: number; y: number; h: number; end: number };
+
+/** Lays the page's text out as it reads: lines top to bottom, words left to right.
+ *  Text added later (for example a retyped line) lands where it sits, not at the end. */
+export function readingOrder(content: TextBits, view: number[]): string {
+  const [a, b, c, d, e, f] = view;
+  const bits: Bit[] = [];
+  for (const raw of content.items) {
+    const it = raw as { str?: string; transform?: number[]; width?: number; height?: number };
+    if (!it.str || !it.transform || !it.str.trim()) continue;
+    const [, , , td, tx, ty] = it.transform;
+    const x = a * tx + c * ty + e, y = b * tx + d * ty + f;
+    const h = Math.max(1, it.height || Math.abs(td));
+    const w = it.width ?? 0;
+    // Width runs along the text; for turned pages it may run down the screen.
+    const ex = a * (tx + w) + c * ty + e;
+    bits.push({ str: it.str, x: Math.min(x, ex), y, h, end: Math.max(x, ex) });
+  }
+  bits.sort((p, q) => p.y - q.y);
+  const lines: Bit[][] = [];
+  for (const bit of bits) {
+    const line = lines[lines.length - 1];
+    if (line && Math.abs(line[0].y - bit.y) < 0.5 * Math.max(line[0].h, bit.h)) line.push(bit);
+    else lines.push([bit]);
+  }
+  let out = '', lastY = -Infinity, lastH = 0;
+  for (const line of lines) {
+    line.sort((p, q) => p.x - q.x);
+    let s = '';
+    let prev: Bit | null = null;
+    for (const bit of line) {
+      if (prev && bit.x - prev.end > 0.15 * bit.h && !/\s$/.test(s) && !/^\s/.test(bit.str)) s += ' ';
+      s += bit.str;
+      prev = bit;
+    }
+    const y = line[0].y;
+    if (out) out += y - lastY > 2 * Math.max(lastH, line[0].h) ? '\n\n' : '\n';
+    out += s.trim();
+    lastY = y; lastH = line[0].h;
+  }
+  return out;
 }
 
 export const joinPages = (pages: string[]) => pages.map((t, i) => `--- Page ${i + 1} ---\n${t}`).join('\n\n');
