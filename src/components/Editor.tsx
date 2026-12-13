@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   Bold,
+  EyeOff,
+  Search,
   Italic,
   TextCursorInput,
   Copy,
@@ -20,7 +22,9 @@ import {
   X,
 } from 'lucide-react';
 import { setAnnots, newId, type PageItem } from '../lib/model';
-import { moved, type Annot, type TextAnnot } from '../lib/annots';
+import { moved, type Annot, type Rect, type TextAnnot } from '../lib/annots';
+import { findText } from '../lib/secure';
+import { getSource } from '../lib/sources';
 import { measureText, resizeContent, turn } from '../lib/geometry';
 import { fontDef } from '../lib/fonts';
 import { loadFont } from '../lib/fontFaces';
@@ -46,6 +50,7 @@ const TOOLS: { id: Tool; label: string; key: string; icon: ReactNode }[] = [
   { id: 'underline', label: 'Underline', key: 'u', icon: <Underline size={18} /> },
   { id: 'strike', label: 'Strike out', key: 's', icon: <Strikethrough size={18} /> },
   { id: 'whiteout', label: 'White-out', key: 'w', icon: <SquareDashed size={18} /> },
+  { id: 'redact', label: 'Redact', key: 'x', icon: <EyeOff size={18} /> },
   { id: 'note', label: 'Comment', key: 'n', icon: <MessageSquarePlus size={18} /> },
 ];
 
@@ -59,6 +64,7 @@ const HINTS: Record<Tool, string> = {
   underline: 'Drag across text to underline it.',
   strike: 'Drag across text to strike it out.',
   whiteout: 'Drag a box to cover something up. Add text on top to correct it.',
+  redact: 'Drag a box over anything that must go. When you download, the text, pictures and drawings under it are deleted for good, not just covered.',
   note: 'Click to pin a comment. It shows as a real comment in other PDF readers.',
   place: 'Click on a page to place it. Press Esc to cancel.',
 };
@@ -67,6 +73,7 @@ const PALETTES = {
   ink: ['#111111', '#1d4ed8', '#dc2626', '#15803d', '#7c3aed'],
   highlight: ['#ffd400', '#7ee787', '#ff8fc8', '#7cc4ff', '#ffb347'],
   whiteout: ['#ffffff', '#f5f5f0', '#000000'],
+  redact: ['#000000', '#ffffff'],
   note: ['#ffd400', '#ff8fc8', '#7cc4ff', '#7ee787'],
 };
 const SIZES = [8, 9, 10, 11, 12, 14, 16, 18, 20, 24, 28, 32, 36, 48, 64, 72];
@@ -86,6 +93,7 @@ export function Editor({ pages, setPages, notify }: Props) {
     underline: '#dc2626',
     strike: '#dc2626',
     whiteout: '#ffffff',
+    redact: '#000000',
     note: '#ffd400',
   });
   const [selected, setSelected] = useState<{ pageId: string; id: string } | null>(null);
@@ -214,6 +222,44 @@ export function Editor({ pages, setPages, notify }: Props) {
     }
   }
 
+  // "Find and redact": marks every place a piece of text appears.
+  const [query, setQuery] = useState('');
+  const [finding, setFinding] = useState(false);
+  async function findAndMark() {
+    const q = query.trim();
+    if (!q) return;
+    setFinding(true);
+    try {
+      const srcs = [...new Set(pages.flatMap((p) => (p.src ? [p.src] : [])))];
+      const hits = new Map<string, Map<number, Rect[]>>();
+      for (const src of srcs) hits.set(src, await findText(getSource(src).bytes, q));
+      let count = 0;
+      let onPages = 0;
+      const next = pagesRef.current.map((p) => {
+        const found = p.src ? hits.get(p.src)?.get(p.index) : undefined;
+        if (!found) return p;
+        const have = (p.annots ?? []).filter((a) => a.kind === 'redact');
+        const fresh = found.filter((r) => !have.some((a) => a.x <= r.x && a.y <= r.y && a.x + a.w >= r.x + r.w && a.y + a.h >= r.y + r.h));
+        if (!fresh.length) return p;
+        count += fresh.length;
+        onPages++;
+        const added: Annot[] = fresh.map((r) => ({ id: newId('a'), kind: 'redact', ...r, angle: 0, color: style.redact }));
+        return { ...p, annots: [...(p.annots ?? []), ...added] };
+      });
+      if (!count) {
+        notify(`"${q}" wasn't found${pages.some((p) => p.src) ? '' : ': these pages have no text'}.`, true);
+        return;
+      }
+      setPages(next);
+      notify(`Marked ${count} place${count === 1 ? '' : 's'} on ${onPages} page${onPages === 1 ? '' : 's'}. ${count === 1 ? 'It is' : 'They are'} removed for good when you download.`);
+    } catch (e) {
+      console.error(e);
+      notify("Searching didn't work. Please try again.", true);
+    } finally {
+      setFinding(false);
+    }
+  }
+
   /** Applies a style change to the selected item (if any) and remembers it for new ones. */
   function restyle(patch: Partial<Style>) {
     setStyle((s) => ({ ...s, ...patch }));
@@ -237,6 +283,7 @@ export function Editor({ pages, setPages, notify }: Props) {
       } else if (target.kind === 'ink') next = { ...target, color: patch.inkColor ?? target.color, width: patch.inkWidth ?? target.width };
       else if (target.kind === 'highlight' || target.kind === 'underline' || target.kind === 'strike') next = { ...target, color: patch[target.kind] ?? target.color };
       else if (target.kind === 'whiteout') next = { ...target, color: patch.whiteout ?? target.color };
+      else if (target.kind === 'redact') next = { ...target, color: patch.redact ?? target.color };
       else if (target.kind === 'note') next = { ...target, color: patch.note ?? target.color };
       if (e) setEdit({ ...e, annot: next as TextAnnot });
       else if (sel) update(sel.pageId, next);
@@ -297,7 +344,7 @@ export function Editor({ pages, setPages, notify }: Props) {
   const textBold = textCur?.bold ?? style.bold;
   const textItalic = !!(textCur ? textCur.italic : style.italic) && fontDef(textFont).italic;
 
-  const hasOptions = !!(edit || selAnnot) || ['text', 'retype', 'draw', 'erase', 'highlight', 'underline', 'strike', 'whiteout', 'note'].includes(tool);
+  const hasOptions = !!(edit || selAnnot) || ['text', 'retype', 'draw', 'erase', 'highlight', 'underline', 'strike', 'whiteout', 'redact', 'note'].includes(tool);
   const showPanel = opts.open && hasOptions;
 
   // Hangs the panel under its tool button, kept inside the page area.
@@ -438,6 +485,26 @@ export function Editor({ pages, setPages, notify }: Props) {
         {activeKind === 'whiteout' && (
           <Swatches colors={PALETTES.whiteout} value={current?.kind === 'whiteout' ? current.color! : style.whiteout} onPick={(c) => restyle({ whiteout: c })} label="Cover colour" />
         )}
+        {activeKind === 'redact' && (
+          <>
+            <Swatches colors={PALETTES.redact} value={current?.kind === 'redact' ? current.color! : style.redact} onPick={(c) => restyle({ redact: c })} label="Box colour" />
+            {!selAnnot && (
+              <form
+                className="find"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  findAndMark();
+                }}
+              >
+                <input id="redact-find" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Find text, e.g. a name or number" aria-label="Text to find and redact" />
+                <button className="btn" type="submit" disabled={finding || !query.trim()}>
+                  <Search size={16} />
+                  {finding ? 'Searching…' : 'Mark all'}
+                </button>
+              </form>
+            )}
+          </>
+        )}
         {activeKind === 'note' && (
           <Swatches colors={PALETTES.note} value={current?.kind === 'note' ? current.color! : style.note} onPick={(c) => restyle({ note: c })} label="Comment colour" />
         )}
@@ -499,7 +566,7 @@ export function Editor({ pages, setPages, notify }: Props) {
           <div
             onPointerDownCapture={() => {
               // Drawing or marking on the page tucks the options away.
-              if (['draw', 'erase', 'highlight', 'underline', 'strike', 'whiteout', 'place'].includes(tool)) closeOpts();
+              if (['draw', 'erase', 'highlight', 'underline', 'strike', 'whiteout', 'redact', 'place'].includes(tool)) closeOpts();
             }}
           >
             <EditPage page={p} index={i} width={width} api={api} />

@@ -9,6 +9,8 @@ import { normAngle } from './model';
 import { drawAnnots, drawStamps, newDrawContext, type DrawContext, type StampOnPage } from './drawAnnots';
 import { applyLayout } from './layoutPdf';
 import { fillText, stampPlan, type Stamp } from './stamps';
+import type { Rect } from './annots';
+import { finishPdf, needsFinish, redactPdf, type FinishOptions } from './secure';
 
 export class ProtectedFileError extends Error {
   constructor(public fileName: string) {
@@ -48,10 +50,64 @@ export type BuildOptions = {
   stamps?: Stamp[];
   /** File name for the {file} stamp. */
   fileName?: string;
+  /** Also remove what lies under white-outs and replaced text, not only redactions. */
+  removeHidden?: boolean;
+  /** Flattening and compression. */
+  finish?: FinishOptions;
+  /** Told the file size before and after the final step. */
+  onSize?: (before: number, after: number) => void;
 };
+
+/** The areas of a page whose original content is removed when saving. */
+export function redactAreas(p: PageItem, removeHidden = false): Rect[] {
+  if (p.src === null) return [];
+  return (p.annots ?? []).flatMap((a) => {
+    if (a.kind === 'redact') return [a];
+    if (!removeHidden) return [];
+    if (a.kind === 'whiteout') return [a];
+    if (a.kind === 'text' && a.cover) return [a.cover];
+    return [];
+  });
+}
+
+/**
+ * Pages with redactions are taken from redacted copies of their files. Each
+ * copy redacts any page once, so the same page used twice with different
+ * redactions gets a second copy.
+ */
+function redactedLoader(pages: PageItem[], getSource: SourceBytes, load: (id: string) => Promise<PDFDocument>, removeHidden: boolean) {
+  const copies = new Map<string, Map<number, Rect[]>[]>();
+  const pick = new Map<string, string>();
+  for (const p of pages) {
+    const areas = redactAreas(p, removeHidden);
+    if (!areas.length || p.src === null) continue;
+    const list = copies.get(p.src) ?? [];
+    copies.set(p.src, list);
+    let n = list.findIndex((c) => !c.has(p.index));
+    if (n < 0) n = list.push(new Map()) - 1;
+    list[n].set(p.index, areas);
+    pick.set(p.id, `${p.src}#${n}`);
+  }
+  const cache = new Map<string, Promise<PDFDocument>>();
+  return (p: PageItem) => {
+    const key = pick.get(p.id);
+    if (!key) return load(p.src!);
+    let doc = cache.get(key);
+    if (!doc) {
+      const [src, n] = key.split('#');
+      doc = (async () => {
+        await load(src); // reports a protected file as such
+        return PDFDocument.load(await redactPdf(getSource(src).bytes, copies.get(src)![Number(n)]), { updateMetadata: false });
+      })();
+      cache.set(key, doc);
+    }
+    return doc;
+  };
+}
 
 export async function buildPdf(pages: PageItem[], getSource: SourceBytes, opts: BuildOptions = {}): Promise<Uint8Array> {
   const load = opts.load ?? sourceLoader(getSource);
+  const loadPage = redactedLoader(pages, getSource, load, !!opts.removeHidden);
   const out = await PDFDocument.create();
   const ctx = newDrawContext(out, {
     getAsset:
@@ -76,7 +132,7 @@ export async function buildPdf(pages: PageItem[], getSource: SourceBytes, opts: 
       const size = p.size ?? { w: 595.28, h: 841.89 };
       page = out.addPage([size.w, size.h]);
     } else {
-      const src = await load(p.src);
+      const src = await loadPage(p);
       const [copied] = await out.copyPages(src, [p.index]);
       page = out.addPage(copied);
     }
@@ -87,7 +143,11 @@ export async function buildPdf(pages: PageItem[], getSource: SourceBytes, opts: 
     await drawStamps(page, stampsFor(i), ctx, total, box);
     page.setRotation(degrees(total));
   }
-  return out.save();
+  const bytes = await out.save();
+  if (!opts.finish || !needsFinish(opts.finish)) return bytes;
+  const done = await finishPdf(bytes, opts.finish);
+  opts.onSize?.(bytes.length, done.length);
+  return done;
 }
 
 export type SplitFile = { name: string; pages: PageItem[] };

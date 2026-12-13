@@ -55,7 +55,8 @@ export type MarkAnnot = Base & {
   color: string;
 };
 
-export type ShapeAnnot = Base & { kind: 'whiteout'; color: string };
+/** A white-out covers; a redaction also removes what is underneath when saving. */
+export type ShapeAnnot = Base & { kind: 'whiteout' | 'redact'; color: string };
 
 export type NoteAnnot = Base & { kind: 'note'; text: string; color: string };
 
@@ -118,4 +119,4 @@ export function hexToRgb(hex: string): [number, number, number] {
 /** Moves a box by dx, dy (base coordinates). */
 export const moved = <T extends Annot>(a: T, dx: number, dy: number): T => ({ ...a, x: a.x + dx, y: a.y + dy });
 
-export const canResize = (a: Annot) => a.kind === 'text' || a.kind === 'ink' || a.kind === 'image' || a.kind === 'whiteout';
+export const canResize = (a: Annot) => a.kind === 'text' || a.kind === 'ink' || a.kind === 'image' || a.kind === 'whiteout' || a.kind === 'redact';

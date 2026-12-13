@@ -192,6 +192,7 @@ export async function drawAnnots(page: PDFPage, annots: Annot[], ctx: DrawContex
 async function drawOne(page: PDFPage, a: Annot, c: { w: number; h: number }, ctx: DrawContext) {
   switch (a.kind) {
     case 'whiteout':
+    case 'redact':
       page.drawRectangle({ x: 0, y: 0, width: c.w, height: c.h, color: color(a.color) });
       return;
     case 'highlight':

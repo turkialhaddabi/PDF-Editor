@@ -8,7 +8,7 @@ import { textFromRun } from '../lib/retype';
 import { AnnotBox, Content, Cover, textStyle } from './AnnotLayer';
 import { PageFace } from './PageFace';
 
-export type Tool = 'select' | 'text' | 'retype' | 'draw' | 'erase' | 'highlight' | 'underline' | 'strike' | 'whiteout' | 'note' | 'place';
+export type Tool = 'select' | 'text' | 'retype' | 'draw' | 'erase' | 'highlight' | 'underline' | 'strike' | 'whiteout' | 'redact' | 'note' | 'place';
 
 export type Style = {
   textColor: string;
@@ -22,6 +22,7 @@ export type Style = {
   underline: string;
   strike: string;
   whiteout: string;
+  redact: string;
   note: string;
 };
 
@@ -144,6 +145,7 @@ function Layer({ page, scale: s, base, api, editing, draft, setDraft, setErased 
         begin(e, { kind: 'rect', start: p, now: p });
         return;
       case 'whiteout':
+      case 'redact':
         e.preventDefault();
         begin(e, { kind: 'rect', start: p, now: p });
         return;
@@ -235,8 +237,8 @@ function Layer({ page, scale: s, base, api, editing, draft, setDraft, setErased 
     } else if (g.kind === 'rect') {
       const r = normRect(g.start.x, g.start.y, g.now.x, g.now.y);
       if (r.w < 3 && r.h < 3) return;
-      if (tool === 'whiteout') {
-        api.add(page.id, { id: newId('a'), kind: 'whiteout', ...r, angle: 0, color: style.whiteout });
+      if (tool === 'whiteout' || tool === 'redact') {
+        api.add(page.id, { id: newId('a'), kind: tool, ...r, angle: 0, color: style[tool] });
       } else {
         addMark(tool as MarkKind, r);
       }
@@ -318,7 +320,7 @@ function Layer({ page, scale: s, base, api, editing, draft, setDraft, setErased 
       live = false;
     };
   }, [tool, page.src, page.index]);
-  const covers: Rect[] = annots.flatMap((a) => (a.kind === 'text' && a.cover ? [a.cover] : a.kind === 'whiteout' ? [a] : []));
+  const covers: Rect[] = annots.flatMap((a) => (a.kind === 'text' && a.cover ? [a.cover] : a.kind === 'whiteout' || a.kind === 'redact' ? [a] : []));
   if (editing?.annot.cover) covers.push(editing.annot.cover);
   const pickable =
     tool === 'retype'
@@ -404,13 +406,13 @@ function segDist(p: Pt, a: Pt, b: Pt) {
 }
 
 function RectPreview({ r, s, tool, style }: { r: Rect; s: number; tool: Tool; style: Style }) {
-  const color = tool === 'whiteout' ? style.whiteout : tool === 'highlight' ? style.highlight : tool === 'underline' ? style.underline : style.strike;
+  const color = tool === 'whiteout' || tool === 'redact' ? style[tool] : tool === 'highlight' ? style.highlight : tool === 'underline' ? style.underline : style.strike;
   return <div className={`rect-preview p-${tool}`} style={{ left: r.x * s, top: r.y * s, width: r.w * s, height: r.h * s, ['--c' as string]: color }} />;
 }
 
 /** New box after dragging the resize handle by dx, dy (base frame). */
 function resized(a: Annot, dx: number, dy: number): Annot {
-  if (a.kind === 'whiteout') return { ...a, w: Math.max(4, a.w + dx), h: Math.max(4, a.h + dy) };
+  if (a.kind === 'whiteout' || a.kind === 'redact') return { ...a, w: Math.max(4, a.w + dx), h: Math.max(4, a.h + dy) };
   const f = Math.max(8 / Math.min(a.w, a.h), Math.max((a.w + dx) / a.w, (a.h + dy) / a.h));
   if (a.kind === 'text') {
     const size = Math.min(300, Math.max(4, Math.round(a.size * f * 10) / 10));

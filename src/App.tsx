@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Download, FilePlus, Redo2, Undo2, X, LayoutGrid, BookOpen, PencilLine, LayoutTemplate } from 'lucide-react';
+import { Download, FilePlus, Redo2, Undo2, X, LayoutGrid, BookOpen, PencilLine, LayoutTemplate, ChevronDown } from 'lucide-react';
+import { SaveMenu, loadSaveSettings, storeSaveSettings, type SaveSettings } from './components/SaveMenu';
 import { useStore } from './state/store';
 import { Home } from './components/Home';
 import { PagesView, type PageOps } from './components/PagesView';
@@ -37,6 +38,8 @@ export default function App() {
   const [busy, setBusy] = useState(false);
   const [toast, setToast] = useState<{ msg: string; error?: boolean } | null>(null);
   const [splitOpen, setSplitOpen] = useState(false);
+  const [saveMenu, setSaveMenu] = useState(false);
+  const [saveSettings, setSaveSettings] = useState<SaveSettings>(loadSaveSettings);
   const [dragging, setDragging] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
   const toastTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
@@ -72,7 +75,18 @@ export default function App() {
 
   const fileName = safeName(name);
   /** Options for every save: images, fonts, and the stamps with the file name they show. */
-  const saveOpts = { ...exportOpts, stamps, fileName: `${fileName}.pdf` };
+  const sizes = useRef<{ before: number; after: number } | null>(null);
+  const saveOpts = {
+    ...exportOpts,
+    stamps,
+    fileName: `${fileName}.pdf`,
+    removeHidden: saveSettings.removeHidden,
+    finish: { quality: saveSettings.quality, flatten: saveSettings.flatten },
+    onSize: (before: number, after: number) => {
+      sizes.current = { before, after };
+    },
+  };
+  const redactions = pages.reduce((n, p) => n + (p.annots ?? []).filter((a) => a.kind === 'redact').length, 0);
 
   const run = useCallback(
     async (job: () => Promise<void>) => {
@@ -91,7 +105,13 @@ export default function App() {
 
   const download = () =>
     run(async () => {
+      sizes.current = null;
       saveFile(await buildPdf(pages, getSource, { ...saveOpts, title: name }), `${fileName}.pdf`);
+      const s = sizes.current as { before: number; after: number } | null;
+      if (s && saveSettings.quality !== 'original') {
+        const mb = (n: number) => (n >= 1e6 ? `${(n / 1e6).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1e3))} KB`);
+        notify(s.after < s.before * 0.97 ? `Saved at ${mb(s.after)} instead of ${mb(s.before)} (${Math.round((1 - s.after / s.before) * 100)}% smaller)` : `Saved. At ${mb(s.after)} this file was already about as small as it gets.`);
+      }
     });
 
   const ops: PageOps = useMemo(() => {
@@ -132,7 +152,7 @@ export default function App() {
         }),
       openSplit: () => setSplitOpen(true),
     };
-  }, [pages, dispatch, notify, run, name, fileName, stamps]);
+  }, [pages, dispatch, notify, run, name, fileName, stamps, saveSettings]);
 
   const split = async (groups: number[][]) => {
     const files = groups.map((g) => ({
@@ -259,10 +279,28 @@ export default function App() {
             <FilePlus size={18} />
             <span className="wide-only">Add PDFs</span>
           </button>
-          <button className="btn primary" onClick={download} disabled={busy}>
-            <Download size={18} />
-            {busy ? 'Working…' : 'Download'}
-          </button>
+          <div className="save-split">
+            <button className="btn primary" onClick={download} disabled={busy}>
+              <Download size={18} />
+              {busy ? 'Working…' : 'Download'}
+            </button>
+            <button className="btn primary split-arrow" aria-label="Download options" title="Download options: file size, flatten, redaction" aria-expanded={saveMenu} onClick={() => setSaveMenu((o) => !o)}>
+              <ChevronDown size={18} />
+            </button>
+            {saveMenu && (
+              <SaveMenu
+                value={saveSettings}
+                onChange={(v) => {
+                  setSaveSettings(v);
+                  storeSaveSettings(v);
+                }}
+                onDownload={download}
+                onClose={() => setSaveMenu(false)}
+                redactions={redactions}
+                busy={busy}
+              />
+            )}
+          </div>
           <button className="btn icon ghost" aria-label="Close file" title="Close and start over" onClick={close}>
             <X size={18} />
           </button>

@@ -274,7 +274,8 @@ img { max-width: 100%; }
 .rect-preview { position: absolute; pointer-events: none; }
 .p-highlight { background: color-mix(in srgb, var(--c) 40%, transparent); }
 .p-underline, .p-strike { background: color-mix(in srgb, var(--c) 12%, transparent); outline: 1px dashed var(--c); }
-.p-whiteout { background: var(--c); outline: 1px dashed #888; }
+.p-whiteout, .p-redact { background: var(--c); outline: 1px dashed #888; }
+.editing .annot.k-redact { outline: 1.5px dashed #dc2626; outline-offset: 1px; }
 .annot.editing { z-index: 2; }
 .text-edit { outline: 1px dashed var(--accent); outline-offset: 3px; min-width: 4px; caret-color: var(--accent); }
 .text-edit:focus { outline-style: solid; }
@@ -426,3 +427,24 @@ img { max-width: 100%; }
 @media (max-width: 720px) {
   .lay-panel { left: 8px !important; right: 8px; width: auto; }
 }
+
+/* ---------- Download options ---------- */
+.save-split { position: relative; display: flex; }
+.save-split > .btn.primary:first-child { border-top-right-radius: 0; border-bottom-right-radius: 0; }
+.split-arrow { width: 34px; padding: 0; justify-content: center; border-top-left-radius: 0; border-bottom-left-radius: 0; border-left: 1px solid color-mix(in srgb, var(--accent-ink) 35%, transparent) !important; }
+.save-menu {
+  position: absolute; top: calc(100% + 8px); right: 0; z-index: 30; width: min(360px, calc(100vw - 24px));
+  display: flex; flex-direction: column; gap: 12px; padding: 16px; border: 1px solid var(--line); border-radius: 12px;
+  background: var(--bg); box-shadow: 0 10px 30px rgb(0 0 0 / 0.18), 0 1px 3px rgb(0 0 0 / 0.08);
+}
+.save-menu h2 { margin: 0; font-size: 16px; }
+.save-menu fieldset { border: 0; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.save-menu legend { font-size: 13px; color: var(--muted); margin-bottom: 6px; padding: 0; }
+.radio { display: flex; gap: 10px; align-items: flex-start; cursor: pointer; font-size: 14px; }
+.radio input { width: 18px; height: 18px; margin: 1px 0 0; accent-color: var(--accent); flex: none; }
+.radio span { display: flex; flex-direction: column; gap: 2px; }
+.radio small { color: var(--muted); font-size: 13px; line-height: 1.35; }
+.save-note { display: flex; align-items: center; gap: 8px; margin: 0; padding: 8px 10px; border-radius: 8px; background: var(--panel); font-size: 13px; }
+.save-menu > .btn.primary { justify-content: center; }
+.find { display: flex; gap: 8px; flex: 1 1 260px; }
+.find input { flex: 1; min-width: 0; height: 36px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: var(--ink); padding: 0 10px; font-size: 15px; }

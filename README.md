@@ -11,10 +11,11 @@ A free PDF editor that runs entirely in your browser. No account, no fees, no up
 - **Save selected pages** as a new PDF.
 - **Edit** what's on the pages:
   - **Text**: click and type, any size and colour, bold and italic, in 14 fonts: the three built into every PDF reader, look-alikes of Calibri, Cambria and Georgia (Carlito, Caladea, Gelasio), and Roboto, Open Sans, Lato, Montserrat, Merriweather, Lora, Playfair Display and Caveat. Arabic and other scripts work too.
-  - **Edit text**: click a line of the PDF's own text to retype it. The app reads its font, size and colour, hides the old line under a patch in the background colour, and puts the new text exactly on the same baseline. The font is the closest free match, so it's usually indistinguishable but not always identical. The old text is only covered, not removed from the file (secure redaction is planned).
+  - **Edit text**: click a line of the PDF's own text to retype it. The app reads its font, size and colour, hides the old line under a patch in the background colour, and puts the new text exactly on the same baseline. The font is the closest free match, so it's usually indistinguishable but not always identical. When you download, the old text is deleted from the file, not just covered (you can turn this off in the download options).
   - **Draw** freehand with a pen of any colour and thickness, and erase strokes with the eraser.
   - **Highlight, underline, strike out**: drag across text; marks snap to the lines.
-  - **White-out**: cover something up, then type a correction on top.
+  - **White-out**: cover something up, then type a correction on top. The text underneath is deleted when you download.
+  - **Redact**: drag boxes over anything that must go, or find a word or number and mark every place it appears. When you download, the text, the covered part of pictures, and drawings underneath are removed from the file for good, not just hidden.
   - **Comments**: pinned notes that show up as real comments in other PDF readers.
   - **Images**: add a picture or logo, move and resize it.
   - **Signatures**: draw, type or upload one (the white background can be removed). Saved signatures stay on your device for next time.
@@ -27,19 +28,23 @@ A free PDF editor that runs entirely in your browser. No account, no fees, no up
   - **Page size and margins**: put pages on A4, Letter, Legal, A3 or A5 (scaled to fit and centred) and add margins, for all pages or one.
   - Text stays real text and links keep working. Everything previews live and can be undone.
 - **View**: read the document with page thumbnails and zoom.
+- **Download options** (the arrow next to Download):
+  - **File size**: original quality, smaller, or smallest. Large pictures are shrunk and re-saved as JPEG; the toast says how much smaller the file got.
+  - **Flatten**: fill-in fields and comments become part of the page so they can't be changed.
+  - **Delete covered text**: on by default.
 - **Undo and redo** for every change.
 
 Shortcuts: `Ctrl/Cmd+Z` undo, `Ctrl/Cmd+Shift+Z` redo, `Ctrl/Cmd+S` download, `Esc` clear the selection.
 
 - Pages tab: `Ctrl/Cmd+A` select all, `Delete` delete selected pages, `R` / `Shift+R` rotate them.
-- Edit tab: `V` select, `T` text, `R` edit text, `D` draw, `E` eraser, `H` highlight, `U` underline, `S` strike out, `W` white-out, `N` comment; `Delete` removes the selected item; arrow keys nudge it (`Shift` for bigger steps).
+- Edit tab: `V` select, `T` text, `R` edit text, `D` draw, `E` eraser, `H` highlight, `U` underline, `S` strike out, `W` white-out, `X` redact, `N` comment; `Delete` removes the selected item; arrow keys nudge it (`Shift` for bigger steps).
 
 ## Planned
 
 1. ~~Workspace, viewer and page tools~~
 2. ~~Edit and sign: text, images, drawing, highlight, underline, comments, signatures~~
 3. ~~Stamps and layout: watermark, page numbers, file name, date; crop, margins, resize~~
-4. Secure redaction, compression, flattening
+4. ~~Secure redaction, compression, flattening~~
 5. Export: pages to PNG/JPG, images to PDF, capture an area, extract text, file info
 6. Compare two PDFs: side by side, overlay, blink
 
@@ -80,15 +85,16 @@ Code map:
 - `src/lib/sources.ts`: opened files, page rendering and thumbnails, and reading the text already on a page
 - `src/lib/layout.ts`: crop, margins and paper size of a page; `src/lib/layoutPdf.ts` applies them when saving
 - `src/lib/stamps.ts`: watermarks, page numbers and text stamps; `src/components/LayoutView.tsx` is the Layout tab
+- `src/lib/secure.ts`: redaction, finding text, flattening and compression with MuPDF (WebAssembly, loaded only when needed)
 - `src/lib/fonts.ts`: the fonts and matching a PDF font name to them; `src/lib/fontFaces.ts` loads them in the browser; `src/lib/retype.ts` builds "Edit text" items
 - `src/state/store.ts`: app state with undo and redo
 - `src/components/`: the screens
 
 ## Limits for now
 
-- The PDF's own text can't be changed in place yet. Cover it with white-out and type over it.
-- Text in scripts the standard PDF fonts don't cover (Arabic, Chinese, emoji...) is saved as a sharp image of the text, so it can't be selected or searched in the saved file.
-
+- Edit text retypes a line in the closest free font; it is usually indistinguishable, but not always identical.
+- A crop hides the edges of a page; to remove something for good, redact it.
+- Text in scripts the bundled fonts don't cover (Arabic, Chinese, emoji...) is saved as a sharp image of the text, so it can't be selected or searched in the saved file.
 - Password-protected PDFs can't be opened or saved yet.
 - Links on pages are kept. Fillable form fields may stop working after saving, and the bookmarks panel (outline) is not carried over yet.
 

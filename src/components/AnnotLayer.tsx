@@ -75,6 +75,7 @@ export function Content({ a, scale: s, editor }: { a: Annot; scale: number; edit
       ));
       break;
     case 'whiteout':
+    case 'redact':
       inner = <div className="fill" style={{ background: a.color }} />;
       break;
     case 'note':
